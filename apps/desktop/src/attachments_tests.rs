@@ -20,11 +20,11 @@ fn selected_files_are_bounded_and_binary_content_is_typed_without_debug_disclosu
     let directory = root();
     let files = load_files(fixture_files(&directory)).unwrap();
     assert!(matches!(&files[0].content, Content::Text(t) if t == "renderDistance=12"));
-    assert_eq!(files[1].part().unwrap()["type"], "image_url");
+    assert_eq!(files[1].part().unwrap()["type"], "input_image");
     assert!(!format!("{files:?}").contains("renderDistance=12"));
     std::fs::write(directory.join("example.pdf"), b"%PDF-1.7\nfixture").unwrap();
     let pdf = load_files(vec![directory.join("example.pdf")]).unwrap();
-    assert_eq!(pdf[0].part().unwrap()["file"]["filename"], "example.pdf");
+    assert_eq!(pdf[0].part().unwrap()["filename"], "example.pdf");
     let large = directory.join("large.txt");
     std::fs::File::create(&large)
         .unwrap()
@@ -97,7 +97,7 @@ async fn actual_chat_request_sends_image_and_file_text_only_after_submit_and_doe
             }
             let payload: Value = serde_json::from_slice(&bytes[end..end + length]).unwrap();
             assert!(payload["messages"][1]["content"][0]["text"].as_str().unwrap().contains("renderDistance=12"));
-            assert!(payload["messages"][1]["content"][1]["image_url"]["url"].as_str().unwrap().starts_with("data:image/png;base64,"));
+            assert!(payload["messages"][1]["content"][1]["input_image"]["url"].as_str().unwrap().starts_with("data:image/png;base64,"));
             let response = r#"{"choices":[{"message":{"content":"attachment reply"}}]}"#;
             socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}", response.len()).as_bytes()).await.unwrap();
         });

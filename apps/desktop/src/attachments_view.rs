@@ -26,49 +26,45 @@ pub fn view(state: &State) -> Element<'_, Message> {
     }
     let mut body = column![].spacing(8).width(Fill);
     if attachments.menu_open {
-        body = body.push(
-            container(
-                column![
-                    button(
-                        row![
-                            icon(
-                                Icon::Info,
-                                if attachments.log_enabled {
-                                    GREEN
-                                } else {
-                                    MUTED
-                                },
-                                16.
-                            ),
-                            label(
-                                if attachments.log_enabled {
-                                    "关闭日志上下文"
-                                } else {
-                                    "启用日志上下文"
-                                },
-                                12.
-                            )
-                        ]
-                        .spacing(10)
-                    )
+        let menu = container(
+            column![
+                button(
+                    row![
+                        icon(
+                            Icon::Info,
+                            if attachments.log_enabled {
+                                GREEN
+                            } else {
+                                MUTED
+                            },
+                            16.
+                        ),
+                        label(
+                            if attachments.log_enabled {
+                                "关闭日志上下文"
+                            } else {
+                                "启用日志上下文"
+                            },
+                            12.
+                        )
+                    ]
+                    .spacing(10)
+                )
+                .padding(10)
+                .width(Fill)
+                .style(theme::quiet)
+                .on_press_maybe(
+                    enabled.then_some(dispatch(AttachmentMessage::Logs(!attachments.log_enabled)))
+                ),
+                button(row![icon(Icon::Edit, MUTED, 16.), label("添加图片", 12.)].spacing(10))
                     .padding(10)
                     .width(Fill)
                     .style(theme::quiet)
                     .on_press_maybe(
-                        enabled
-                            .then_some(dispatch(AttachmentMessage::Logs(!attachments.log_enabled)))
+                        (enabled && !attachments.loading_files)
+                            .then_some(dispatch(AttachmentMessage::Pick(true)))
                     ),
-                    button(row![icon(Icon::Edit, MUTED, 16.), label("添加图片", 12.)].spacing(10))
-                        .padding(10)
-                        .width(Fill)
-                        .style(theme::quiet)
-                        .on_press_maybe(
-                            (enabled && !attachments.loading_files)
-                                .then_some(dispatch(AttachmentMessage::Pick(true)))
-                        ),
-                    button(
-                        row![icon(Icon::Folder, MUTED, 16.), label("添加文件", 12.)].spacing(10)
-                    )
+                button(row![icon(Icon::Folder, MUTED, 16.), label("添加文件", 12.)].spacing(10))
                     .padding(10)
                     .width(Fill)
                     .style(theme::quiet)
@@ -76,18 +72,18 @@ pub fn view(state: &State) -> Element<'_, Message> {
                         (enabled && !attachments.loading_files)
                             .then_some(dispatch(AttachmentMessage::Pick(false)))
                     ),
-                    label(
-                        "支持图片、PDF、UTF-8 文本及配置文件；选择后仍需点击发送。",
-                        10.
-                    )
-                    .color(MUTED),
-                ]
-                .spacing(3),
-            )
-            .padding(8)
-            .width(Fill)
-            .style(theme::panel),
-        );
+                label(
+                    "支持图片、PDF、UTF-8 文本及配置文件；选择后仍需点击发送。",
+                    10.
+                )
+                .color(MUTED),
+            ]
+            .spacing(3),
+        )
+        .padding(8)
+        .width(Fill)
+        .style(theme::panel);
+        body = body.push(crate::motion::reveal("attachment-menu", menu));
     }
     for files in attachments.files.chunks(2) {
         let mut line = row![].spacing(8);
@@ -122,7 +118,11 @@ pub fn view(state: &State) -> Element<'_, Message> {
                     ),
             ]
             .align_y(Alignment::Center);
-            line = line.push(container(chip).width(Fill).style(theme::surface));
+            line = line.push(crate::motion::reveal_with(
+                file.id,
+                crate::motion::LOADING_DURATION,
+                container(chip).width(Fill).style(theme::surface),
+            ));
         }
         body = body.push(line);
     }
@@ -155,12 +155,13 @@ pub fn view(state: &State) -> Element<'_, Message> {
                     .push(label("PDF 将作为文件发送；所选模型需支持 PDF 输入。", 11.).color(MUTED));
             }
         }
-        body = body.push(
+        body = body.push(crate::motion::reveal(
+            ("attachment-preview", file.id),
             container(preview)
                 .padding(12)
                 .width(Fill)
                 .style(theme::surface),
-        );
+        ));
     }
     if attachments.log_enabled {
         body = body.push(
@@ -193,7 +194,9 @@ pub fn view(state: &State) -> Element<'_, Message> {
     }
     if attachments.show_log {
         if let Some(log) = &attachments.log {
-            body = body.push(
+            body = body.push(crate::motion::reveal_with(
+                "log-preview",
+                crate::motion::LOADING_DURATION,
                 container(
                     column![
                         label(
@@ -211,7 +214,7 @@ pub fn view(state: &State) -> Element<'_, Message> {
                 )
                 .padding(10)
                 .style(theme::surface),
-            );
+            ));
         }
     }
     if attachments.loading_files {

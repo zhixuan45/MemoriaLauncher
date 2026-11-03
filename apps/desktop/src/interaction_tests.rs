@@ -18,7 +18,15 @@ fn simulator<'a>(
         settings.fonts.push(std::fs::read(path).unwrap().into());
         settings.default_font = iced::Font::with_name("Noto Sans CJK SC");
     }
-    Simulator::with_size(settings, app.viewport, app.view())
+    let mut ui = Simulator::with_size(settings, app.viewport, app.view());
+    let now = std::time::Instant::now();
+    ui.simulate([
+        iced::Event::Window(iced::window::Event::RedrawRequested(
+            now - crate::motion::LOADING_DURATION,
+        )),
+        iced::Event::Window(iced::window::Event::RedrawRequested(now)),
+    ]);
+    ui
 }
 
 async fn populated() -> Launcher {
@@ -44,7 +52,8 @@ async fn populated() -> Launcher {
         .map(Into::into)
         .collect();
     // MockInstanceService uses a HashMap; keep fixture hit-testing and captures deterministic.
-    app.instances.sort_by(|a,b|a.instance.id.cmp(&b.instance.id));
+    app.instances
+        .sort_by(|a, b| a.instance.id.cmp(&b.instance.id));
     app.tasks = InMemoryTaskService::new()
         .with_sample_data()
         .await
@@ -62,6 +71,9 @@ async fn populated() -> Launcher {
     let _ = app
         .download
         .update(crate::download::Message::Loaded(Ok(versions)));
+    let _ = app.update(Message::Animate(
+        app.animation_time + crate::motion::LOADING_DURATION,
+    ));
     app
 }
 
@@ -473,7 +485,7 @@ fn fading_switch_accepts_one_click_and_reverses_before_the_fade_finishes() {
 }
 
 #[tokio::test]
-async fn page_cards_settle_in_50ms_and_settings_reset_animates_switches() {
+async fn page_cards_settle_in_half_a_second_and_settings_reset_animates_switches() {
     use crate::motion::{CARD_DURATION, PAGE_DURATION, SWITCH_DURATION};
     let mut app = populated().await;
     let _ = app.update(Message::Navigate(Page::Settings));
@@ -838,7 +850,7 @@ mod captures;
 #[path = "workspace_ui_tests.rs"]
 mod workspace_ui;
 
-#[path="project_menu_tests.rs"]
+#[path = "project_menu_tests.rs"]
 mod project_menu_controls;
 
 #[path = "instance_features_tests.rs"]
@@ -850,11 +862,11 @@ mod general_settings;
 #[path = "loader_diagnostics_ui_tests.rs"]
 mod loader_diagnostics;
 
-#[path="dependency_rules_ui_tests.rs"]
+#[path = "dependency_rules_ui_tests.rs"]
 mod dependency_rules;
 
-#[path="change_plans_ui_tests.rs"]
+#[path = "change_plans_ui_tests.rs"]
 mod change_plans_review;
 
-#[path="pack_ui_tests.rs"]
+#[path = "pack_ui_tests.rs"]
 mod packs_ui;

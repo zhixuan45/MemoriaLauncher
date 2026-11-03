@@ -245,6 +245,7 @@ pub fn view(app: &Launcher, cards: f32) -> Element<'_, AppMessage> {
             true,
         )
     };
+    let body = motion::reveal(("settings-tab", state.tab), body);
     container(
         column![
             row![
@@ -320,14 +321,26 @@ fn login_settings(app: &Launcher) -> Element<'_, AppMessage> {
     let accounts = &app.accounts;
     let content = column![
         bold("Microsoft 登录应用", 24.),
-        label("填写应用概述页的应用程序（客户端）ID，保存一次即可。", 13.).color(MUTED),
+        label(
+            if accounts.client_id_locked() {
+                "已使用发行版附带的应用 ID，客户端 ID 已锁定。"
+            } else {
+                "填写应用概述页的应用程序（客户端）ID，保存一次即可。"
+            },
+            13.
+        )
+        .color(MUTED),
         label("客户端 ID", 14.),
         text_input(
             "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
-            &accounts.login_settings.client_id
+            if accounts.client_id_locked() {
+                "••••••••-••••-••••-••••-••••••••••••"
+            } else {
+                &accounts.login_settings.client_id
+            }
         )
         .on_input_maybe(
-            (!accounts.busy && !app.launching)
+            (!accounts.busy && !app.launching && !accounts.client_id_locked())
                 .then_some(|value| AppMessage::Accounts(AccountMessage::ClientId(value)))
         )
         .padding(12),

@@ -67,12 +67,15 @@ pub fn fallback(account: &AuthAccount) -> Handle {
 }
 
 fn save_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    std::fs::create_dir_all(path.parent().ok_or("皮肤目录无效")?).map_err(|e| e.to_string())?;
+    let directory = path.parent().ok_or("皮肤目录无效")?;
+    std::fs::create_dir_all(directory)
+        .map_err(|e| format!("创建皮肤目录失败（{}）：{e}", directory.display()))?;
     let temporary = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
-    std::fs::write(&temporary, bytes).map_err(|e| e.to_string())?;
+    std::fs::write(&temporary, bytes)
+        .map_err(|e| format!("写入皮肤临时文件失败（{}）：{e}", temporary.display()))?;
     if let Err(error) = std::fs::rename(&temporary, path) {
         let _ = std::fs::remove_file(&temporary);
-        return Err(format!("保存皮肤失败：{error}"));
+        return Err(format!("保存皮肤失败（{}）：{error}", path.display()));
     }
     Ok(())
 }
@@ -116,9 +119,12 @@ async fn read_skin(path: &Path) -> Result<Option<Handle>, String> {
         }
         Ok(_) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e.to_string()),
+        Err(e) => return Err(format!("读取皮肤文件信息失败（{}）：{e}", path.display())),
     }
-    avatar(&tokio::fs::read(path).await.map_err(|e| e.to_string())?).map(Some)
+    let bytes = tokio::fs::read(path)
+        .await
+        .map_err(|e| format!("读取皮肤文件失败（{}）：{e}", path.display()))?;
+    avatar(&bytes).map(Some)
 }
 
 fn cache_path(root: &Path, account: &AuthAccount) -> Result<PathBuf, String> {
@@ -169,7 +175,8 @@ async fn apply_download(
             let warning = tokio::task::spawn_blocking(move || save_bytes(&path, &bytes))
                 .await
                 .map_err(|e| e.to_string())?
-                .err();
+                .err()
+                .map(|error| format!("皮肤已下载，缓存未保存：{error}"));
             Ok(Skin {
                 avatar,
                 description: "Microsoft 账户皮肤".into(),
@@ -393,6 +400,37 @@ mod tests {
         assert_eq!(pixels[3], 255);
         assert!((99..=101).contains(&pixels[0]));
         assert!((99..=101).contains(&pixels[2]));
+    }
+
+    #[tokio::test]
+    async fn cache_write_failure_preserves_downloaded_skin_and_reports_the_operation_and_path() {
+        let root = std::env::temp_dir().join(format!("memoria-skin-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        // A file in place of the cache directory fails on every platform.
+        std::fs::write(root.join("cache"), b"blocked").unwrap();
+        let account = AuthAccount {
+            id: "online".into(),
+            username: "Player".into(),
+            uuid: uuid::Uuid::new_v4().to_string(),
+        };
+        let bytes = png(image::RgbaImage::from_pixel(
+            64,
+            64,
+            image::Rgba([12, 34, 56, 255]),
+        ));
+        let skin = apply_download(&root, &account, Ok(Some(bytes)))
+            .await
+            .unwrap();
+        let warning = skin.warning.as_ref().unwrap();
+        assert!(warning.contains("皮肤已下载，缓存未保存"));
+        assert!(warning.contains("创建皮肤目录失败"));
+        assert!(warning.contains(&root.join("cache/account-skins").display().to_string()));
+        let Handle::Rgba { pixels, .. } = skin.avatar else {
+            panic!("expected downloaded skin")
+        };
+        assert_eq!(&pixels[..4], &[12, 34, 56, 255]);
+        assert_eq!(std::fs::read(root.join("cache")).unwrap(), b"blocked");
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[tokio::test]

@@ -194,7 +194,7 @@ async fn capture_motion() {
     ));
     let _ = app.update(Message::Navigate(Page::Settings));
     let start = app.animation_time;
-    for millis in [0, 25, 50, 70, 180] {
+    for millis in [0, 125, 250, 375, 500] {
         let _ = app.update(Message::Animate(
             start + std::time::Duration::from_millis(millis),
         ));
@@ -206,7 +206,7 @@ async fn capture_motion() {
     }
     let _ = app.update(Message::Settings(crate::settings::Message::Toggle(0, true)));
     let start = app.animation_time;
-    for millis in [0, 40, 120] {
+    for millis in [0, 250, 500] {
         let _ = app.update(Message::Animate(
             start + std::time::Duration::from_millis(millis),
         ));
@@ -218,7 +218,7 @@ async fn capture_motion() {
     }
     let _ = app.update(Message::Profile);
     let start = app.animation_time;
-    for millis in [0, 70, 220] {
+    for millis in [0, 250, 500] {
         let _ = app.update(Message::Animate(
             start + std::time::Duration::from_millis(millis),
         ));
@@ -230,7 +230,7 @@ async fn capture_motion() {
     }
     let _ = app.update(Message::Dismiss);
     let start = app.animation_time;
-    for millis in [0, 60, 150] {
+    for millis in [0, 250, 500] {
         let _ = app.update(Message::Animate(
             start + std::time::Duration::from_millis(millis),
         ));
@@ -238,6 +238,111 @@ async fn capture_motion() {
             .snapshot(&crate::theme::launcher())
             .unwrap()
             .matches_image(format!("{dir}/close-{millis}.png"))
+            .unwrap();
+    }
+}
+
+#[test]
+#[ignore = "writes entrance and native dropdown animation frames"]
+fn capture_global_insertions() {
+    use iced::widget::{button, column, container, pick_list, row, tooltip};
+    use std::time::{Duration, Instant};
+    let dir = std::env::var("MEMORIA_UI_CAPTURE_DIR").expect("Set MEMORIA_UI_CAPTURE_DIR");
+    std::fs::create_dir_all(&dir).unwrap();
+    let element: crate::motion_renderer::Element<'_, ()> = crate::motion::surface(
+        container(
+            column![
+                crate::theme::bold("Global motion", 26.),
+                row![
+                    crate::motion::reveal(
+                        "normal",
+                        container(
+                            column![
+                                crate::theme::bold("500 ms", 22.),
+                                button("Inserted message").on_press(())
+                            ]
+                            .spacing(16),
+                        )
+                        .padding(24)
+                        .width(280)
+                        .height(170)
+                        .style(crate::theme::panel)
+                    ),
+                    crate::motion::reveal_with(
+                        "loading",
+                        crate::motion::LOADING_DURATION,
+                        container(
+                            column![
+                                crate::theme::bold("800 ms", 22.),
+                                button("Loaded resource").on_press(())
+                            ]
+                            .spacing(16),
+                        )
+                        .padding(24)
+                        .width(280)
+                        .height(170)
+                        .style(crate::theme::panel)
+                    ),
+                ]
+                .spacing(20),
+                row![
+                    container(pick_list(["First", "Second"], Some("First"), |_| ()).width(220))
+                        .id("motion-dropdown"),
+                    container(
+                        tooltip(
+                            button("Hover help").on_press(()),
+                            "Animated tooltip",
+                            tooltip::Position::Bottom,
+                        )
+                        .delay(Duration::ZERO)
+                    )
+                    .id("motion-tooltip"),
+                ]
+                .spacing(20),
+            ]
+            .spacing(24),
+        )
+        .padding(32)
+        .width(iced::Fill)
+        .height(iced::Fill),
+    );
+    let mut ui = Simulator::with_size(Settings::default(), Size::new(660., 420.), element);
+    // Keep screenshot encoding time from advancing the simulated frame clock.
+    let start = Instant::now() + Duration::from_secs(60);
+    for millis in [0, 125, 250, 500, 800] {
+        ui.simulate([iced::Event::Window(iced::window::Event::RedrawRequested(
+            start + Duration::from_millis(millis),
+        ))]);
+        ui.snapshot(&crate::theme::launcher())
+            .unwrap()
+            .matches_image(format!("{dir}/insert-{millis}.png"))
+            .unwrap();
+    }
+    ui.click(iced_test::selector::id("motion-dropdown"))
+        .unwrap();
+    let popup = start + Duration::from_millis(1000);
+    for millis in [0, 250, 500] {
+        ui.simulate([iced::Event::Window(iced::window::Event::RedrawRequested(
+            popup + Duration::from_millis(millis),
+        ))]);
+        ui.snapshot(&crate::theme::launcher())
+            .unwrap()
+            .matches_image(format!("{dir}/dropdown-{millis}.png"))
+            .unwrap();
+    }
+    ui.click(iced_test::selector::id("motion-tooltip")).unwrap();
+    let tooltip = start + Duration::from_millis(2000);
+    ui.simulate([
+        iced::Event::Window(iced::window::Event::RedrawRequested(tooltip)),
+        iced::Event::Window(iced::window::Event::RedrawRequested(tooltip)),
+    ]);
+    for millis in [0, 250, 500] {
+        ui.simulate([iced::Event::Window(iced::window::Event::RedrawRequested(
+            tooltip + Duration::from_millis(millis),
+        ))]);
+        ui.snapshot(&crate::theme::launcher())
+            .unwrap()
+            .matches_image(format!("{dir}/tooltip-{millis}.png"))
             .unwrap();
     }
 }

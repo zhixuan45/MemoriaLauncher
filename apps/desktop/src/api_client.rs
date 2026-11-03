@@ -1,4 +1,4 @@
-//! Optional direct OpenAI-compatible Chat Completions adapter.
+//! Optional direct OpenAI-compatible Responses adapter.
 //! Not an agent: requests never invoke local installation or filesystem tools.
 use reqwest::Url;
 use serde_json::{json, Value};
@@ -47,11 +47,12 @@ pub fn completion_url(endpoint: &str) -> Result<Url, String> {
         return Err("远程 API 必须使用 HTTPS；仅本机回环地址允许 HTTP".into());
     }
     let path = url.path().trim_end_matches('/');
-    if !path.ends_with("/chat/completions") {
+    let path = path.strip_suffix("/chat/completions").unwrap_or(path);
+    if !path.ends_with("/responses") {
         let updated = if path.is_empty() || path == "/" {
-            "/v1/chat/completions".to_owned()
+            "/v1/responses".to_owned()
         } else {
-            format!("{path}/chat/completions")
+            format!("{path}/responses")
         };
         url.set_path(&updated);
     }
@@ -112,7 +113,7 @@ pub async fn conversation_with_attachments(
     let parts: Vec<_> = attachments.iter().filter_map(|file| file.part()).collect();
     if !parts.is_empty() {
         let last = messages.last_mut().ok_or("缺少附件对应的消息")?;
-        let mut content = vec![json!({"type":"text", "text":last["content"]})];
+        let mut content = vec![json!({"type":"input_text", "text":last["content"]})];
         content.extend(parts);
         last["content"] = json!(content);
     }
@@ -120,7 +121,7 @@ pub async fn conversation_with_attachments(
     let payload = json!({
         "model": model,
         "stream": false,
-        "messages": request_messages
+        "input": request_messages
     });
     let mut request = client.post(url).json(&payload);
     if !api_key.trim().is_empty() {
@@ -148,11 +149,20 @@ pub async fn conversation_with_attachments(
     }
     let body: Value =
         serde_json::from_slice(&bytes).map_err(|_| "API 响应不是有效 JSON".to_owned())?;
-    body["choices"][0]["message"]["content"]
-        .as_str()
-        .filter(|s| !s.trim().is_empty())
-        .map(str::to_owned)
-        .ok_or_else(|| "API 没有返回有效的 Chat Completions 文本；请确认接口兼容格式".into())
+    let text = body["output"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|item| item["type"] == "message")
+        .flat_map(|item| item["content"].as_array().into_iter().flatten())
+        .filter(|part| part["type"] == "output_text")
+        .filter_map(|part| part["text"].as_str())
+        .collect::<String>();
+    if text.trim().is_empty() {
+        Err("API 没有返回有效的 Responses 文本；请确认接口兼容格式".into())
+    } else {
+        Ok(text)
+    }
 }
 
 #[cfg(test)]
@@ -164,13 +174,13 @@ mod tests {
         assert!(completion_url("https://user:secret@example.com/v1").is_err());
         assert_eq!(
             completion_url("https://example.com/v1").unwrap().as_str(),
-            "https://example.com/v1/chat/completions"
+            "https://example.com/v1/responses"
         );
         assert_eq!(
-            completion_url("http://127.0.0.1:8080/v1/chat/completions")
+            completion_url("http://127.0.0.1:8080/v1/responses")
                 .unwrap()
                 .as_str(),
-            "http://127.0.0.1:8080/v1/chat/completions"
+            "http://127.0.0.1:8080/v1/responses"
         );
     }
 }

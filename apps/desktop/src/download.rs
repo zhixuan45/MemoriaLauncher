@@ -155,7 +155,7 @@ impl State {
     }
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
-            Message::NewInstance=>{},
+            Message::NewInstance => {}
             Message::Resources(message) => {
                 return self.resources.update(message).map(Message::Resources)
             }
@@ -344,54 +344,61 @@ pub fn view(state: &State, cards: f32) -> Element<'_, Message> {
         ));
     }
     let body: Element<'_, Message> = if state.category == 0 {
-        let mut list = column![].spacing(6);
+        let mut list = iced::widget::keyed::Column::new().spacing(6);
         for v in state.filtered() {
             let active = state.selected.as_deref() == Some(v.id.as_str());
             list = list.push(
-                row![
-                    button(
-                        row![
-                            picture(&ART.grass, 42.),
-                            column![
-                                bold(&v.title, 15.),
-                                label(
-                                    format!(
-                                        "{} · {} · {}",
-                                        v.release_date,
-                                        version_kind(v),
-                                        v.java_version
-                                    ),
-                                    10.
-                                )
-                                .color(MUTED)
+                Some(crate::motion::identity(&v.id)),
+                crate::motion::reveal_with(
+                    &v.id,
+                    crate::motion::LOADING_DURATION,
+                    row![
+                        button(
+                            row![
+                                picture(&ART.grass, 42.),
+                                column![
+                                    bold(&v.title, 15.),
+                                    label(
+                                        format!(
+                                            "{} · {} · {}",
+                                            v.release_date,
+                                            version_kind(v),
+                                            v.java_version
+                                        ),
+                                        10.
+                                    )
+                                    .color(MUTED)
+                                ]
+                                .spacing(6)
+                                .width(Fill)
                             ]
-                            .spacing(6)
-                            .width(Fill)
-                        ]
-                        .spacing(10)
-                        .align_y(Alignment::Center)
-                    )
-                    .width(Fill)
-                    .padding(10)
-                    .style(if active {
-                        theme::selected
-                    } else {
-                        theme::quiet
-                    })
-                    .on_press(Message::Select(v.id.clone())),
-                    button(label("安装", 12.))
-                        .padding([19, 12])
-                        .style(theme::action)
-                        .on_press_maybe(
-                            (state.installing.is_none()).then_some(Message::Install(v.id.clone()))
+                            .spacing(10)
+                            .align_y(Alignment::Center)
                         )
-                ]
-                .spacing(6)
-                .align_y(Alignment::Center),
+                        .width(Fill)
+                        .padding(10)
+                        .style(if active {
+                            theme::selected
+                        } else {
+                            theme::quiet
+                        })
+                        .on_press(Message::Select(v.id.clone())),
+                        button(label("安装", 12.))
+                            .padding([19, 12])
+                            .style(theme::action)
+                            .on_press_maybe(
+                                (state.installing.is_none())
+                                    .then_some(Message::Install(v.id.clone()))
+                            )
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+                ),
             );
         }
         if state.filtered().is_empty() {
             list = list.push(
+                None,
                 label(
                     if state.loading {
                         "正在读取版本目录…"
@@ -434,11 +441,14 @@ pub fn view(state: &State, cards: f32) -> Element<'_, Message> {
         row![
             crate::motion::pop(left, cards, true),
             crate::motion::pop(
-                container(details(state))
-                    .padding(16)
-                    .height(Fill)
-                    .width(Length::FillPortion(6))
-                    .style(theme::panel),
+                crate::motion::reveal(
+                    ("version-details", &state.selected, state.tab),
+                    container(details(state))
+                        .padding(16)
+                        .height(Fill)
+                        .width(Length::FillPortion(6))
+                        .style(theme::panel),
+                ),
                 cards,
                 true
             )
@@ -450,9 +460,17 @@ pub fn view(state: &State, cards: f32) -> Element<'_, Message> {
         crate::resources::view(&state.resources).map(Message::Resources)
     };
     let mut content = column![
-        row![icon(Icon::Download, GREEN, 24.), bold("游戏下载", 26.),iced::widget::Space::new().width(Fill),button(label("新建实例 / 导入整合包",12.)).padding(10).style(theme::quiet).on_press(Message::NewInstance)]
-            .spacing(12)
-            .align_y(Alignment::Center),
+        row![
+            icon(Icon::Download, GREEN, 24.),
+            bold("游戏下载", 26.),
+            iced::widget::Space::new().width(Fill),
+            button(label("新建实例 / 导入整合包", 12.))
+                .padding(10)
+                .style(theme::quiet)
+                .on_press(Message::NewInstance)
+        ]
+        .spacing(12)
+        .align_y(Alignment::Center),
         label("选择版本、Mod 或整合包，快速开始你的冒险", 14.).color(MUTED),
         text_input(
             "搜索游戏版本 / Mod / 整合包…",
@@ -484,11 +502,18 @@ pub fn view(state: &State, cards: f32) -> Element<'_, Message> {
             .girth(5),
         );
     }
-    container(content.push(body).height(Fill))
-        .padding(22)
-        .width(Fill)
-        .height(Fill)
-        .into()
+    container(
+        content
+            .push(crate::motion::reveal(
+                ("download-category", state.category),
+                body,
+            ))
+            .height(Fill),
+    )
+    .padding(22)
+    .width(Fill)
+    .height(Fill)
+    .into()
 }
 
 fn version_kind(v: &GameVersion) -> &'static str {

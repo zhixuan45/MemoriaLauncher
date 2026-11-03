@@ -47,22 +47,44 @@ pub fn view<'a>(state: &'a State, info: &'a ConversationInfo, cards: f32) -> Ele
         .height(Fill)
         .into()
     } else {
-        let mut transcript = column![].spacing(26).width(Fill);
-        for message in &state.messages {
-            transcript = transcript.push(bubble(&message.content, message.role == Role::User));
+        let mut transcript = iced::widget::keyed::Column::new().spacing(26).width(Fill);
+        for (index, message) in state.messages.iter().enumerate() {
+            let key = (info.id, index, message.role == Role::User);
+            transcript = transcript.push(
+                key,
+                crate::motion::reveal(key, bubble(&message.content, message.role == Role::User)),
+            );
         }
         if let Some(prompt) = &state.pending {
             transcript = transcript
-                .push(bubble(prompt, true))
-                .push(label("正在回复…", 12.).color(MUTED));
+                .push(
+                    (info.id, state.messages.len(), true),
+                    crate::motion::reveal(
+                        ("pending", info.id, state.messages.len()),
+                        bubble(prompt, true),
+                    ),
+                )
+                .push(
+                    (info.id, state.messages.len(), false),
+                    crate::motion::reveal_with(
+                        ("reply-loading", info.id, state.messages.len()),
+                        crate::motion::LOADING_DURATION,
+                        label("正在回复…", 12.).color(MUTED),
+                    ),
+                );
         }
         if let Some(prompt) = &state.failed {
-            transcript = transcript.push(bubble(prompt, true)).push(
-                button(label("重试发送", 12.))
-                    .padding(8)
-                    .style(theme::quiet)
-                    .on_press_maybe((!state.busy && !state.loading_log).then_some(Message::Retry)),
-            );
+            transcript = transcript
+                .push((info.id, state.messages.len(), true), bubble(prompt, true))
+                .push(
+                    (info.id, state.messages.len(), false),
+                    button(label("重试发送", 12.))
+                        .padding(8)
+                        .style(theme::quiet)
+                        .on_press_maybe(
+                            (!state.busy && !state.loading_log).then_some(Message::Retry),
+                        ),
+                );
         }
         column![
             scrollable(

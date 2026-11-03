@@ -253,35 +253,42 @@ pub fn view(state: &State) -> Element<'_, Message> {
     ]
     .spacing(8)
     .align_y(Alignment::Center);
-    let mut list = column![].spacing(8);
+    let mut list = iced::widget::keyed::Column::new().spacing(8);
     if let Some(page) = &state.page {
         for project in &page.hits {
             list = list.push(
-                button(
-                    column![
-                        bold(&project.title, 16.),
-                        label(&project.description, 12.).color(MUTED),
-                        label(
-                            format!("{} · {} 次下载", project.author, project.downloads),
-                            10.
-                        )
-                        .style(theme::accent_text),
-                    ]
-                    .spacing(6),
-                )
-                .padding(12)
-                .width(Fill)
-                .style(if state.selected.as_deref() == Some(&project.project_id) {
-                    theme::selected
-                } else {
-                    theme::quiet
-                })
-                .on_press(Message::Select(project.project_id.clone())),
+                Some(crate::motion::identity(&project.project_id)),
+                crate::motion::reveal_with(
+                    &project.project_id,
+                    crate::motion::LOADING_DURATION,
+                    button(
+                        column![
+                            bold(&project.title, 16.),
+                            label(&project.description, 12.).color(MUTED),
+                            label(
+                                format!("{} · {} 次下载", project.author, project.downloads),
+                                10.
+                            )
+                            .style(theme::accent_text),
+                        ]
+                        .spacing(6),
+                    )
+                    .padding(12)
+                    .width(Fill)
+                    .style(if state.selected.as_deref() == Some(&project.project_id) {
+                        theme::selected
+                    } else {
+                        theme::quiet
+                    })
+                    .on_press(Message::Select(project.project_id.clone())),
+                ),
             );
         }
         if page.hits.is_empty() {
-            list =
-                list.push(label("没有匹配的资源，请调整关键词、版本或加载器。", 13.).color(MUTED));
+            list = list.push(
+                None,
+                label("没有匹配的资源，请调整关键词、版本或加载器。", 13.).color(MUTED),
+            );
         }
     }
     let (previous, next, page_number) = state
@@ -324,7 +331,16 @@ pub fn view(state: &State) -> Element<'_, Message> {
     column![
         filters,
         label(&state.notice, 11.).color(MUTED),
-        row![left, details(state)].spacing(12).height(Fill)
+        row![
+            left,
+            crate::motion::reveal_with(
+                (&state.selected, state.detail_loading),
+                crate::motion::LOADING_DURATION,
+                details(state),
+            )
+        ]
+        .spacing(12)
+        .height(Fill)
     ]
     .spacing(10)
     .height(Fill)

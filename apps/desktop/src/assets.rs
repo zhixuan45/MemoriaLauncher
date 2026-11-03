@@ -58,6 +58,8 @@ pub enum Icon {
     Pin,
     Archive,
     List,
+    Eye,
+    EyeOff,
 }
 
 // Stable handles avoid rebuilding and hashing SVG XML on every view update.
@@ -76,7 +78,18 @@ pub fn icon(kind: Icon, color: Color, size: f32) -> iced::widget::Svg<'static, i
             .or_insert_with(|| make_icon(kind, rgba))
             .clone()
     });
-    svg(handle).width(size).height(size).style(move |theme: &iced::Theme,_| svg::Style {color:if color==crate::theme::GREEN {Some(theme.palette().primary)}else if color==Color::BLACK {Some(crate::theme::on_accent(theme.palette().primary))}else{None}})
+    svg(handle)
+        .width(size)
+        .height(size)
+        .style(move |theme: &iced::Theme, _| svg::Style {
+            color: if color == crate::theme::GREEN {
+                Some(theme.palette().primary)
+            } else if color == Color::BLACK {
+                Some(crate::theme::on_accent(theme.palette().primary))
+            } else {
+                None
+            },
+        })
 }
 
 fn make_icon(kind: Icon, rgba: [u8; 4]) -> svg::Handle {
@@ -110,6 +123,8 @@ fn make_icon(kind: Icon, rgba: [u8; 4]) -> svg::Handle {
         Icon::Pin => "M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z",
         Icon::Archive => "M3 3h18v5H3ZM5 8v13h14V8M9 12h6",
         Icon::List => "M3 5h.01M3 12h.01M3 19h.01M8 5h13M8 12h13M8 19h13",
+        Icon::Eye => "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Zm13 0a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z",
+        Icon::EyeOff => "M3 3l18 18M10.5 5.1A11 11 0 0 1 12 5c6.5 0 10 7 10 7a15 15 0 0 1-3.1 3.8M6.1 6.1A15 15 0 0 0 2 12s3.5 7 10 7a10 10 0 0 0 4.2-.9M9.9 9.9a3 3 0 0 0 4.2 4.2",
     };
     let color = format!("rgb({},{},{})", rgba[0], rgba[1], rgba[2]);
     let fill = if matches!(kind, Icon::Play | Icon::Spark) {
@@ -118,7 +133,11 @@ fn make_icon(kind: Icon, rgba: [u8; 4]) -> svg::Handle {
         "none"
     };
     let opacity = rgba[3] as f32 / 255.;
-    let transform = if kind == Icon::Pin { r#" transform="rotate(35 12 12)""# } else { "" };
+    let transform = if kind == Icon::Pin {
+        r#" transform="rotate(35 12 12)""#
+    } else {
+        ""
+    };
     let xml = format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="{path}"{transform} fill="{fill}" stroke="{color}" opacity="{opacity}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>"#
     );

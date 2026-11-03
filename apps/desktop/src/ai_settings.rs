@@ -46,6 +46,48 @@ impl Default for Config {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Profile {
+    name: String,
+    config: Config,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Profiles {
+    active: usize,
+    providers: Vec<Profile>,
+}
+fn read_profiles(path: &Path) -> Result<Profiles, String> {
+    match std::fs::read(path) {
+        Ok(bytes) => {
+            let value: serde_json::Value =
+                serde_json::from_slice(&bytes).map_err(|_| "AI 配置文件格式无效".to_owned())?;
+            let profiles = if value.get("providers").is_some() {
+                serde_json::from_value::<Profiles>(value).map_err(|_| "AI 供应商配置格式无效")?
+            } else {
+                Profiles {
+                    active: 0,
+                    providers: vec![Profile {
+                        name: "默认供应商".into(),
+                        config: serde_json::from_value(value).map_err(|_| "AI 配置文件格式无效")?,
+                    }],
+                }
+            };
+            if profiles.providers.is_empty() || profiles.active >= profiles.providers.len() {
+                return Err("AI 供应商列表或当前选择无效".into());
+            }
+            Ok(profiles)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Profiles {
+            active: 0,
+            providers: vec![Profile {
+                name: "默认供应商".into(),
+                config: Config::default(),
+            }],
+        }),
+        Err(e) => Err(format!("无法读取 AI 配置：{e}")),
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Connection {
     pub config: Config,
@@ -101,13 +143,11 @@ impl Connection {
 }
 
 fn read_config(path: &Path) -> Result<Connection, String> {
-    let config: Config = match std::fs::read(path) {
-        Ok(bytes) => {
-            serde_json::from_slice(&bytes).map_err(|_| "AI 配置文件格式无效".to_owned())?
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Connection::default()),
-        Err(e) => return Err(format!("无法读取 AI 配置：{e}")),
-    };
+    let profiles = read_profiles(path)?;
+    connection_from_config(profiles.providers[profiles.active].config.clone())
+}
+
+fn connection_from_config(config: Config) -> Result<Connection, String> {
     // Validate before reading an arbitrary credential reference from disk.
     if let Some(id) = &config.credential_id {
         uuid::Uuid::parse_str(id).map_err(|_| "AI 密钥引用无效")?;
@@ -127,10 +167,28 @@ fn read_config(path: &Path) -> Result<Connection, String> {
     Ok(connection)
 }
 
+#[cfg(test)]
 async fn save_config(
+    path: &Path,
+    connection: Connection,
+    previous_id: Option<String>,
+) -> Result<Connection, String> {
+    let profiles = Profiles {
+        active: 0,
+        providers: vec![Profile {
+            name: "默认供应商".into(),
+            config: connection.config.clone(),
+        }],
+    };
+    save_profiles(path, connection, previous_id, profiles, vec![]).await
+}
+
+async fn save_profiles(
     path: &Path,
     mut connection: Connection,
     previous_id: Option<String>,
+    mut profiles: Profiles,
+    removed_ids: Vec<String>,
 ) -> Result<Connection, String> {
     connection.validate()?;
     // Write a fresh vault entry so a failed disk write cannot change the active key.
@@ -139,13 +197,13 @@ async fn save_config(
         crate::credentials::save_ai_key(id, connection.key.expose())?;
     }
     connection.config.credential_id = new_id.clone();
+    profiles.providers[profiles.active].config = connection.config.clone();
     let temporary = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
     let result: Result<(), String> = async {
         tokio::fs::create_dir_all(path.parent().ok_or("AI 配置路径无效")?)
             .await
             .map_err(|e| e.to_string())?;
-        let bytes =
-            serde_json::to_vec_pretty(&connection.config).map_err(|_| "AI 配置序列化失败")?;
+        let bytes = serde_json::to_vec_pretty(&profiles).map_err(|_| "AI 配置序列化失败")?;
         tokio::fs::write(&temporary, bytes)
             .await
             .map_err(|e| e.to_string())?;
@@ -165,12 +223,19 @@ async fn save_config(
     if let Some(id) = previous_id {
         let _ = crate::credentials::delete_ai_key(&id);
     }
+    for id in removed_ids {
+        let _ = crate::credentials::delete_ai_key(&id);
+    }
     Ok(connection)
 }
 
 #[derive(Debug, Clone)]
 pub enum Message {
     McpTab(bool),
+    SelectProvider(usize),
+    AddProvider,
+    RemoveProvider,
+    ProviderName(String),
     Endpoint(String),
     Model(String),
     Key(Secret),
@@ -181,6 +246,8 @@ pub enum Message {
 }
 pub struct State {
     pub mcp_tab: bool,
+    profiles: Profiles,
+    removed_ids: Vec<String>,
     pub saved: Connection,
     pub endpoint: String,
     pub model: String,
@@ -193,6 +260,14 @@ impl State {
     pub fn new(connection: Connection) -> Self {
         Self {
             mcp_tab: false,
+            profiles: Profiles {
+                active: 0,
+                providers: vec![Profile {
+                    name: "默认供应商".into(),
+                    config: connection.config.clone(),
+                }],
+            },
+            removed_ids: vec![],
             endpoint: connection.config.endpoint.clone(),
             model: connection.config.model.clone(),
             key: connection.key.clone(),
@@ -206,14 +281,24 @@ impl State {
         }
     }
     pub fn load() -> Self {
-        Self::new(
-            read_config(&crate::accounts::data_dir().join("ai.json")).unwrap_or_else(|error| {
-                Connection {
-                    error: Some(error),
-                    ..Default::default()
-                }
+        let path = crate::accounts::data_dir().join("ai.json");
+        match read_profiles(&path) {
+            Ok(profiles) => {
+                let connection =
+                    connection_from_config(profiles.providers[profiles.active].config.clone())
+                        .unwrap_or_else(|error| Connection {
+                            error: Some(error),
+                            ..Default::default()
+                        });
+                let mut state = Self::new(connection);
+                state.profiles = profiles;
+                state
+            }
+            Err(error) => Self::new(Connection {
+                error: Some(error),
+                ..Default::default()
             }),
-        )
+        }
     }
     pub fn configuration(&self) -> Connection {
         Connection {
@@ -233,7 +318,10 @@ impl State {
                 self.busy = false;
                 match result {
                     Ok(connection) => {
-                        *self = Self::new(connection);
+                        self.profiles.providers[self.profiles.active].config =
+                            connection.config.clone();
+                        self.saved = connection;
+                        self.removed_ids.clear();
                         self.notice = "AI 配置已保存并应用，后续请求将使用此配置。".into();
                     }
                     Err(error) => self.notice = format!("保存失败，仍使用原配置：{error}"),
@@ -246,6 +334,55 @@ impl State {
                     .unwrap_or_else(|e| format!("连接失败：{e}"));
             }
             _ if self.busy => {}
+            Message::SelectProvider(index) if index < self.profiles.providers.len() => {
+                self.profiles.active = index;
+                let connection =
+                    connection_from_config(self.profiles.providers[index].config.clone())
+                        .unwrap_or_else(|error| Connection {
+                            error: Some(error),
+                            ..Default::default()
+                        });
+                self.endpoint = connection.config.endpoint;
+                self.model = connection.config.model;
+                self.key = connection.key;
+                self.edited();
+                if let Some(error) = connection.error {
+                    self.notice = error;
+                }
+            }
+            Message::SelectProvider(_) => {}
+            Message::AddProvider => {
+                self.profiles.providers.push(Profile {
+                    name: format!("供应商 {}", self.profiles.providers.len() + 1),
+                    config: Config::default(),
+                });
+                self.profiles.active = self.profiles.providers.len() - 1;
+                self.endpoint = Config::default().endpoint;
+                self.model.clear();
+                self.key = Secret::default();
+                self.edited();
+            }
+            Message::RemoveProvider if self.profiles.providers.len() > 1 => {
+                let removed = self.profiles.providers.remove(self.profiles.active);
+                if let Some(id) = removed.config.credential_id {
+                    self.removed_ids.push(id);
+                }
+                self.profiles.active = 0;
+                let connection = connection_from_config(self.profiles.providers[0].config.clone())
+                    .unwrap_or_else(|error| Connection {
+                        error: Some(error),
+                        ..Default::default()
+                    });
+                self.endpoint = connection.config.endpoint;
+                self.model = connection.config.model;
+                self.key = connection.key;
+                self.edited();
+            }
+            Message::RemoveProvider => {}
+            Message::ProviderName(value) => {
+                self.profiles.providers[self.profiles.active].name = value;
+                self.edited();
+            }
             Message::Endpoint(value) => {
                 self.endpoint = value;
                 self.edited();
@@ -281,13 +418,20 @@ impl State {
                     );
                 }
                 self.notice = "正在保存 AI 配置…".into();
-                let previous = self.saved.config.credential_id.clone();
+                let previous = self.profiles.providers[self.profiles.active]
+                    .config
+                    .credential_id
+                    .clone();
+                let profiles = self.profiles.clone();
+                let removed_ids = self.removed_ids.clone();
                 return Task::perform(
                     async move {
-                        save_config(
+                        save_profiles(
                             &crate::accounts::data_dir().join("ai.json"),
                             connection,
                             previous,
+                            profiles,
+                            removed_ids,
                         )
                         .await
                     },
@@ -335,8 +479,50 @@ fn connection_view(app: &Launcher) -> Element<'_, AppMessage> {
     let enabled = !state.busy;
     let content = column![
         bold("AI 服务连接", 24.),
+        row(state
+            .profiles
+            .providers
+            .iter()
+            .enumerate()
+            .map(|(index, provider)| {
+                button(label(&provider.name, 12.))
+                    .padding(10)
+                    .style(if index == state.profiles.active {
+                        theme::selected
+                    } else {
+                        theme::quiet
+                    })
+                    .on_press_maybe(enabled.then_some(dispatch(Message::SelectProvider(index))))
+                    .into()
+            })
+            .collect::<Vec<_>>())
+        .spacing(8),
+        label("切换或添加供应商前，请先保存当前地址、模型和密钥的修改。", 11.)
+            .color(MUTED),
+        row![
+            button(label("添加供应商", 12.))
+                .padding(8)
+                .style(theme::quiet)
+                .on_press_maybe(enabled.then_some(dispatch(Message::AddProvider))),
+            button(label("删除当前供应商", 12.))
+                .padding(8)
+                .style(theme::quiet)
+                .on_press_maybe(
+                    (enabled && state.profiles.providers.len() > 1)
+                        .then_some(dispatch(Message::RemoveProvider))
+                ),
+        ]
+        .spacing(8),
+        label("供应商名称", 14.),
+        text_input(
+            "供应商名称",
+            &state.profiles.providers[state.profiles.active].name
+        )
+        .padding(12)
+        .size(14)
+        .on_input_maybe(enabled.then_some(|v| dispatch(Message::ProviderName(v)))),
         label(
-            "支持 OpenAI Chat Completions 兼容服务，配置用于 AI 咨询与崩溃日志分析。",
+            "支持 OpenAI Responses 兼容服务，配置用于 AI 咨询与崩溃日志分析。",
             12.
         )
         .color(MUTED),
@@ -347,7 +533,7 @@ fn connection_view(app: &Launcher) -> Element<'_, AppMessage> {
             .size(14)
             .on_input_maybe(enabled.then_some(|v| dispatch(Message::Endpoint(v)))),
         label(
-            "可填写服务根地址、/v1 地址或完整 /chat/completions 地址；本机服务允许 HTTP。",
+            "可填写服务根地址、/v1 地址或完整 /responses 地址；本机服务允许 HTTP。",
             11.
         )
         .color(MUTED),
@@ -459,6 +645,30 @@ mod tests {
         let mut connection = Connection::default();
         connection.config.model = "fixture-model".into();
         connection
+    }
+
+    #[tokio::test]
+    async fn legacy_configuration_migrates_and_multiple_providers_round_trip() {
+        let fixture = Fixture::new();
+        std::fs::write(&fixture.path, serde_json::to_vec(&configured().config).unwrap()).unwrap();
+        let mut profiles = read_profiles(&fixture.path).unwrap();
+        assert_eq!(profiles.providers[0].config.model, "fixture-model");
+        profiles.providers.push(Profile {
+            name: "本地".into(),
+            config: Config::default(),
+        });
+        profiles.active = 1;
+        let mut second = configured();
+        second.config.model = "local-model".into();
+        second.config.endpoint = "http://localhost:8080/v1".into();
+        save_profiles(&fixture.path, second, None, profiles, vec![])
+            .await
+            .unwrap();
+        let loaded = read_profiles(&fixture.path).unwrap();
+        assert_eq!(loaded.active, 1);
+        assert_eq!(loaded.providers[0].config.model, "fixture-model");
+        assert_eq!(loaded.providers[1].config.model, "local-model");
+        assert_eq!(read_config(&fixture.path).unwrap().config.model, "local-model");
     }
 
     #[test]
@@ -596,16 +806,16 @@ mod tests {
                 bytes.extend_from_slice(&chunk[..count]);
             }
             let header = String::from_utf8_lossy(&bytes[..header_end]).to_lowercase();
-            assert!(header.starts_with("post /custom/v1/chat/completions http/1.1"));
+            assert!(header.starts_with("post /custom/v1/responses http/1.1"));
             assert!(header.contains("authorization: bearer fixture-wire-secret"));
             let body: serde_json::Value =
                 serde_json::from_slice(&bytes[header_end..header_end + length]).unwrap();
             assert_eq!(body["model"], "fixture-model");
-            assert!(body["messages"][1]["content"]
+            assert!(body["input"][1]["content"]
                 .as_str()
                 .unwrap()
                 .contains("测试持久化请求"));
-            let response = r#"{"choices":[{"message":{"content":"fixture-reply"}}]}"#;
+            let response = r#"{"output":[{"type":"message","content":[{"type":"output_text","text":"fixture-reply"}]}]}"#;
             socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}", response.len()).as_bytes()).await.unwrap();
         });
         let (mut app, _) = crate::app::Launcher::new();

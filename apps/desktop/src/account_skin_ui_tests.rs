@@ -49,8 +49,11 @@ async fn profile(size: Size) -> (Launcher, std::path::PathBuf, mc_core::AuthAcco
 async fn offline_skin_controls_show_persisted_skin_and_reset_at_both_sizes() {
     for size in [Size::new(1024., 680.), Size::new(1536., 921.)] {
         let (mut app, root, account) = profile(size).await;
+        let _ = app.update(Message::Accounts(AccountMessage::ToggleDetails(
+            account.id.clone(),
+        )));
         assert!(simulator(&app).find("本地自定义皮肤").is_ok());
-        assert!(click(&mut app, "设置皮肤").iter().any(|m| matches!(m,
+        assert!(click(&mut app, "更改角色皮肤").iter().any(|m| matches!(m,
             Message::Accounts(AccountMessage::ChooseSkin(id)) if id == &account.id)));
         let expected = crate::account_skin::avatar(include_bytes!(
             "../ui/assets/default-skins/slim-sunny.png"
@@ -86,6 +89,29 @@ async fn offline_skin_controls_show_persisted_skin_and_reset_at_both_sizes() {
             .exists());
         std::fs::remove_dir_all(root).unwrap();
     }
+}
+
+#[tokio::test]
+async fn uuid_visibility_and_offline_rename() {
+    let (mut app, root, account) = profile(Size::new(1024., 680.)).await;
+    assert!(simulator(&app).find(account.uuid.as_str()).is_ok());
+    let _ = app.update(Message::Accounts(AccountMessage::ToggleUuids));
+    assert!(simulator(&app).find(account.uuid.as_str()).is_err());
+    let _ = app.update(Message::Accounts(AccountMessage::ToggleDetails(
+        account.id.clone(),
+    )));
+    let _ = app.update(Message::Accounts(AccountMessage::RenameInput(
+        "NewPlayer".into(),
+    )));
+    let task = app.update(Message::Accounts(AccountMessage::RenameOffline(account.id)));
+    complete(&mut app, task).await;
+    let renamed = mc_core::AuthAccount::offline("NewPlayer");
+    assert_eq!(app.accounts.index.current(), Some(&renamed));
+    assert_eq!(app.accounts.details.as_ref(), Some(&renamed.id));
+    assert!(simulator(&app).find(renamed.uuid.as_str()).is_err());
+    let _ = app.update(Message::Accounts(AccountMessage::ToggleUuids));
+    assert!(simulator(&app).find(renamed.uuid.as_str()).is_ok());
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[tokio::test]

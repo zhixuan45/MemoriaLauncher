@@ -1,16 +1,63 @@
-//! Reusable timed fades and a layout-preserving pop effect.
+//! Shared motion policy, retained exit transitions, and automatic keyed entrances.
+mod reveal;
 use crate::motion_renderer::{Element, Renderer};
 use iced::advanced::{
     layout, mouse, overlay, renderer, widget::Tree, Clipboard, Layout, Shell, Widget,
 };
 use iced::{Event, Length, Rectangle, Size, Theme, Transformation, Vector};
+pub use reveal::{identity, reveal, reveal_with, surface};
 use std::time::{Duration, Instant};
 
-pub const PAGE_DURATION: Duration = Duration::from_millis(180);
-pub const CARD_DURATION: Duration = Duration::from_millis(50);
-pub const SWITCH_DURATION: Duration = Duration::from_millis(120);
-pub const OPEN_DURATION: Duration = Duration::from_millis(220);
-pub const CLOSE_DURATION: Duration = Duration::from_millis(150);
+pub const DEFAULT_DURATION: Duration = Duration::from_millis(500);
+pub const LOADING_DURATION: Duration = Duration::from_millis(800);
+pub const PAGE_DURATION: Duration = DEFAULT_DURATION;
+pub const CARD_DURATION: Duration = DEFAULT_DURATION;
+pub const SWITCH_DURATION: Duration = DEFAULT_DURATION;
+pub const OPEN_DURATION: Duration = DEFAULT_DURATION;
+pub const CLOSE_DURATION: Duration = DEFAULT_DURATION;
+
+/// Keeps a dismissed layer available for drawing until its fade has finished.
+pub struct Presence<T> {
+    content: Option<T>,
+    visible: bool,
+    motion: Tween,
+}
+
+impl<T> Default for Presence<T> {
+    fn default() -> Self {
+        Self {
+            content: None,
+            visible: false,
+            motion: Tween::new(0.0, Instant::now()),
+        }
+    }
+}
+
+impl<T> Presence<T> {
+    pub fn sync(&mut self, content: Option<T>, now: Instant) {
+        self.visible = content.is_some();
+        if let Some(content) = content {
+            self.content = Some(content);
+        }
+        self.motion
+            .to(f32::from(self.visible), DEFAULT_DURATION, now);
+        if !self.visible && !self.active(now) {
+            self.content = None;
+        }
+    }
+
+    pub fn content(&self) -> Option<&T> {
+        self.content.as_ref()
+    }
+
+    pub fn progress(&self, now: Instant) -> f32 {
+        self.motion.value(now)
+    }
+
+    pub fn active(&self, now: Instant) -> bool {
+        self.motion.active(now)
+    }
+}
 
 pub struct Tween {
     from: f32,
@@ -264,7 +311,12 @@ impl<Message> Widget<Message, Theme, Renderer> for Motion<'_, Message> {
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        if !self.interactive {
+        if !self.interactive
+            && !matches!(
+                event,
+                Event::Window(iced::window::Event::RedrawRequested(_))
+            )
+        {
             return;
         }
         let inverse = self.transformation(layout).inverse();
@@ -300,10 +352,14 @@ impl<Message> Widget<Message, Theme, Renderer> for Motion<'_, Message> {
         if self.opacity <= 0.0 {
             return;
         }
+        // Outgoing pages and blocked backgrounds retain their fully drawn content.
+        let entrances_enabled = renderer.entrances_enabled;
+        renderer.entrances_enabled &= self.interactive;
         if self.opacity >= 1.0 && self.scale == 1.0 && self.offset == 0.0 {
             self.content
                 .as_widget()
                 .draw(tree, renderer, theme, style, layout, cursor, viewport);
+            renderer.entrances_enabled = entrances_enabled;
             return;
         }
         use iced::advanced::Renderer as _;
@@ -325,6 +381,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Motion<'_, Message> {
             });
         });
         renderer.opacity = previous;
+        renderer.entrances_enabled = entrances_enabled;
     }
     fn mouse_interaction(
         &self,
@@ -367,13 +424,13 @@ impl<Message> Widget<Message, Theme, Renderer> for Motion<'_, Message> {
 mod tests {
     use super::*;
     #[test]
-    fn cards_finish_in_50ms_and_switch_reversal_preserves_current_opacity() {
+    fn cards_finish_in_half_a_second_and_switch_reversal_preserves_current_opacity() {
         let start = Instant::now();
         let mut card = Tween::new(0.0, start);
         card.to(1.0, CARD_DURATION, start);
-        assert!(card.active(start + Duration::from_millis(49)));
-        assert_eq!(card.value(start + Duration::from_millis(50)), 1.0);
-        assert!(!card.active(start + Duration::from_millis(50)));
+        assert!(card.active(start + Duration::from_millis(499)));
+        assert_eq!(card.value(start + Duration::from_millis(500)), 1.0);
+        assert!(!card.active(start + Duration::from_millis(500)));
 
         let mut toggle = Toggle::new(false);
         toggle.set(true, start);
@@ -413,5 +470,27 @@ mod tests {
         assert_eq!(tween.value(middle + CLOSE_DURATION), 0.0);
         tween.to(1.0, OPEN_DURATION, middle + CLOSE_DURATION);
         assert_eq!(tween.value(middle + CLOSE_DURATION + OPEN_DURATION), 1.0);
+    }
+
+    #[test]
+    fn presence_retains_dismissed_content_and_reopens_without_jumping() {
+        let start = Instant::now();
+        let mut presence = Presence::default();
+        presence.sync(Some("menu"), start);
+        presence.sync(Some("updated menu"), start + OPEN_DURATION);
+        assert_eq!(presence.progress(start + OPEN_DURATION), 1.0);
+        let close = start + OPEN_DURATION;
+        presence.sync(None, close);
+        let middle = close + Duration::from_millis(200);
+        presence.sync(None, middle);
+        let progress = presence.progress(middle);
+        assert!(progress > 0.0 && progress < 1.0);
+        assert_eq!(presence.content(), Some(&"updated menu"));
+        presence.sync(Some("reopened"), middle);
+        assert_eq!(presence.progress(middle), progress);
+        presence.sync(None, middle + OPEN_DURATION);
+        presence.sync(None, middle + OPEN_DURATION + CLOSE_DURATION);
+        assert!(presence.content().is_none());
+        assert!(!presence.active(middle + OPEN_DURATION + CLOSE_DURATION));
     }
 }

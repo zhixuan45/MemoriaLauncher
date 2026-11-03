@@ -25,6 +25,7 @@ pub enum Message {
     ToggleArchived,
     RestoreChat(uuid::Uuid),
 }
+#[derive(Clone)]
 pub struct Menu {
     pub project: Project,
     pub position: Point,
@@ -35,6 +36,7 @@ pub struct Menu {
 pub struct State {
     pub preferences: crate::project_preferences::State,
     pub menu: Option<Menu>,
+    pub motion: crate::motion::Presence<Menu>,
     pub hidden_open: bool,
     pub archived_open: bool,
 }

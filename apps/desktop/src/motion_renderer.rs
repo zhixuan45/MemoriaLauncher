@@ -7,6 +7,7 @@ pub type Element<'a, Message> = iced::Element<'a, Message, iced::Theme, Renderer
 pub struct Renderer {
     inner: iced::Renderer,
     pub opacity: f32,
+    pub entrances_enabled: bool,
 }
 
 impl Renderer {
@@ -14,6 +15,7 @@ impl Renderer {
         Self {
             inner,
             opacity: 1.0,
+            entrances_enabled: true,
         }
     }
 }
@@ -39,6 +41,7 @@ impl renderer::Renderer for Renderer {
     }
     fn reset(&mut self, bounds: Rectangle) {
         self.opacity = 1.0;
+        self.entrances_enabled = true;
         self.inner.reset(bounds);
     }
     fn allocate_image(

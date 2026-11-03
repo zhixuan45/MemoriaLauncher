@@ -37,9 +37,11 @@ fn item<'a>(
     .into()
 }
 pub fn overlay(app: &Launcher) -> Element<'_, crate::app::Message> {
-    let Some(menu) = &app.project_menu.menu else {
+    let Some(menu) = app.project_menu.motion.content() else {
         return Space::new().into();
     };
+    let progress = app.project_menu.motion.progress(app.animation_time);
+    let interactive = app.project_menu.menu.is_some() && app.modal.is_none();
     let project = &menu.project;
     let preferences = &app.project_menu.preferences;
     let blocked = app.instance_writing()
@@ -177,9 +179,13 @@ pub fn overlay(app: &Launcher) -> Element<'_, crate::app::Message> {
         mouse_area(Space::new().width(Fill).height(Fill))
             .on_press(dispatch(Message::Close))
             .on_right_press(dispatch(Message::Close)),
-        pin(mouse_area(panel).on_press(dispatch(Message::Ignore)))
-            .x(x)
-            .y(y),
+        pin(crate::motion::pop(
+            mouse_area(panel).on_press(dispatch(Message::Ignore)),
+            progress,
+            interactive,
+        ))
+        .x(x)
+        .y(y),
     ]
     .width(Fill)
     .height(Fill)

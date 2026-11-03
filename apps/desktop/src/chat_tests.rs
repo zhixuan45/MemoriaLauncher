@@ -33,7 +33,7 @@ async fn actual_chat_tasks_send_previous_turns_and_handle_http_failure() {
                     bytes.extend_from_slice(&buffer[..count]);
                     if let Some(end) = bytes.windows(4).position(|p| p == b"\r\n\r\n") {
                         let header = String::from_utf8_lossy(&bytes[..end]).to_lowercase();
-                        assert!(header.starts_with("post /custom/v1/chat/completions http/1.1"));
+                        assert!(header.starts_with("post /custom/v1/responses http/1.1"));
                         assert!(header.contains("authorization: bearer fixture-key"));
                         let length: usize = header.lines().find_map(|l| l.strip_prefix("content-length:")).unwrap().trim().parse().unwrap();
                         break (end + 4, length);
@@ -47,7 +47,7 @@ async fn actual_chat_tasks_send_previous_turns_and_handle_http_failure() {
                 }
                 payloads.push(serde_json::from_slice::<Value>(&bytes[end..end + length]).unwrap());
                 let status = if turn == 2 { "503 Unavailable" } else { "200 OK" };
-                let body = json!({"choices":[{"message":{"content":format!("reply {turn}")}}]}).to_string();
+                let body = json!({"output":[{"type":"message","content":[{"type":"output_text","text":format!("reply {turn}")}]}]}).to_string();
                 socket.write_all(format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
             }
             payloads
@@ -66,11 +66,11 @@ async fn actual_chat_tasks_send_previous_turns_and_handle_http_failure() {
         assert_eq!(state.messages[3].role, Role::Assistant);
         assert_eq!(state.prompt, "触发失败");
         let payloads = server.await.unwrap();
-        assert_eq!(payloads[0]["messages"].as_array().unwrap().len(), 2);
-        assert_eq!(payloads[1]["messages"].as_array().unwrap().len(), 4);
-        assert_eq!(payloads[1]["messages"][1]["content"], "第一条问题");
-        assert_eq!(payloads[1]["messages"][2], json!({"role":"assistant", "content":"reply 0"}));
-        assert_eq!(payloads[1]["messages"][3]["content"], "解释上一条回复");
+        assert_eq!(payloads[0]["input"].as_array().unwrap().len(), 2);
+        assert_eq!(payloads[1]["input"].as_array().unwrap().len(), 4);
+        assert_eq!(payloads[1]["input"][1]["content"], "第一条问题");
+        assert_eq!(payloads[1]["input"][2], json!({"role":"assistant", "content":"reply 0"}));
+        assert_eq!(payloads[1]["input"][3]["content"], "解释上一条回复");
         assert_eq!(payloads[1]["model"], "fixture-model");
     }).await.unwrap();
 }

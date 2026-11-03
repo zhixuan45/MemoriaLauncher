@@ -130,12 +130,20 @@ pub enum Message {
     RefreshSkin(String),
     SkinPreview(String, u64, crate::account_skin::Skin),
     SkinLoaded(String, u64, Result<crate::account_skin::Skin, String>),
-    SkinChosen(String, u64, Result<Option<crate::account_skin::Skin>, String>),
+    SkinChosen(
+        String,
+        u64,
+        Result<Option<crate::account_skin::Skin>, String>,
+    ),
     CopyText(String, &'static str),
     // 离线测试账户消息
     OfflineInput(String),
     ToggleOfflineInput,
     AddOffline,
+    ToggleUuids,
+    ToggleDetails(String),
+    RenameInput(String),
+    RenameOffline(String),
 }
 
 pub struct State {
@@ -148,11 +156,15 @@ pub struct State {
     pub copied_feedback: Option<String>,
     pub offline_input: String,
     pub showing_offline_input: bool,
+    pub hide_uuids: bool,
+    pub details: Option<String>,
+    pub rename_input: String,
     pub notice: String,
     pub provider: Result<Provider, String>,
     pub login_settings: LoginSettings,
     pub settings_notice: String,
     pub settings_saving: bool,
+    bundled_client_id: Option<String>,
     skins: std::collections::HashMap<String, crate::account_skin::Skin>,
     skin_requests: std::collections::HashMap<String, u64>,
     skin_generation: u64,
@@ -182,14 +194,30 @@ impl Default for State {
 
 impl State {
     pub(crate) fn from_directory(directory: PathBuf) -> Self {
+        Self::from_directory_with_bundled_id(directory, bundled_client_id())
+    }
+
+    fn from_directory_with_bundled_id(
+        directory: PathBuf,
+        bundled_client_id: Option<String>,
+    ) -> Self {
         let (login_settings, config) =
             match read_login_settings(&directory.join("microsoft-login.json")) {
                 Ok(saved) => {
-                    let settings = saved.unwrap_or_else(LoginSettings::fallback).normalized();
+                    let mut settings = saved.unwrap_or_else(LoginSettings::fallback).normalized();
+                    if let Some(id) = &bundled_client_id {
+                        settings.client_id = id.clone();
+                    }
                     let config = settings.auth_config();
                     (settings, config)
                 }
-                Err(error) => (LoginSettings::fallback(), Err(error)),
+                Err(error) => {
+                    let mut settings = LoginSettings::fallback();
+                    if let Some(id) = &bundled_client_id {
+                        settings.client_id = id.clone();
+                    }
+                    (settings, Err(error))
+                }
             };
         let settings_notice = config
             .as_ref()
@@ -210,11 +238,15 @@ impl State {
             copied_feedback: None,
             offline_input: "Steve".into(),
             showing_offline_input: false,
+            hide_uuids: false,
+            details: None,
+            rename_input: String::new(),
             notice: "正在读取已保存的账户…".into(),
             provider,
             login_settings,
             settings_notice,
             settings_saving: false,
+            bundled_client_id,
             skins: std::collections::HashMap::new(),
             skin_requests: std::collections::HashMap::new(),
             skin_generation: 0,
@@ -223,6 +255,13 @@ impl State {
             cancel: Arc::new(Notify::new()),
         }
     }
+}
+
+fn bundled_client_id() -> Option<String> {
+    option_env!("MEMORIA_MICROSOFT_CLIENT_ID")
+        .map(str::trim)
+        .filter(|value| uuid::Uuid::parse_str(value).is_ok())
+        .map(str::to_owned)
 }
 
 fn configured_client_id() -> String {
@@ -266,8 +305,15 @@ async fn write_index(path: &Path, index: AccountIndex) -> Result<AccountIndex, S
 }
 
 impl State {
+    pub fn client_id_locked(&self) -> bool {
+        self.bundled_client_id.is_some()
+    }
+
     pub fn avatar(&self, account: &AuthAccount) -> iced::widget::image::Handle {
-        self.skins.get(&account.id).map(|skin| skin.avatar.clone()).unwrap_or_else(|| crate::account_skin::fallback(account))
+        self.skins
+            .get(&account.id)
+            .map(|skin| skin.avatar.clone())
+            .unwrap_or_else(|| crate::account_skin::fallback(account))
     }
 
     pub fn skin_loading(&self, id: &str) -> bool {
@@ -279,49 +325,93 @@ impl State {
     }
 
     pub fn skin_description(&self, account: &AuthAccount) -> String {
-        let skin = self.skins.get(&account.id).cloned().unwrap_or_else(|| crate::account_skin::Skin::default_for(account));
+        let skin = self
+            .skins
+            .get(&account.id)
+            .cloned()
+            .unwrap_or_else(|| crate::account_skin::Skin::default_for(account));
         if self.skin_loading(&account.id) {
             format!("{} · 正在读取皮肤…", skin.description)
         } else if let Some(warning) = skin.warning {
             format!("{} · {warning}", skin.description)
-        } else { skin.description }
+        } else {
+            skin.description
+        }
     }
 
     fn skin_request(&mut self, id: &str) -> u64 {
         self.skin_generation += 1;
-        self.skin_requests.insert(id.to_owned(), self.skin_generation);
+        self.skin_requests
+            .insert(id.to_owned(), self.skin_generation);
         self.skin_generation
     }
 
     fn load_avatar(&mut self, account: AuthAccount) -> Task<Message> {
         let root = self.path.parent().unwrap_or(Path::new(".")).to_path_buf();
         let generation = self.skin_request(&account.id);
-        Task::run(iced::stream::channel(2, move |mut output: iced::futures::channel::mpsc::Sender<Message>| async move {
-            use iced::futures::SinkExt;
-            if !account.is_offline() {
-                if let Ok(Some(skin)) = crate::account_skin::cached(&root, &account).await {
-                    let _ = output.send(Message::SkinPreview(account.id.clone(), generation, skin)).await;
-                }
-            }
-            let id = account.id.clone();
-            let result = crate::account_skin::load(root, account).await;
-            let _ = output.send(Message::SkinLoaded(id, generation, result)).await;
-        }), |message| message)
+        Task::run(
+            iced::stream::channel(
+                2,
+                move |mut output: iced::futures::channel::mpsc::Sender<Message>| async move {
+                    use iced::futures::SinkExt;
+                    if !account.is_offline() {
+                        if let Ok(Some(skin)) = crate::account_skin::cached(&root, &account).await {
+                            let _ = output
+                                .send(Message::SkinPreview(account.id.clone(), generation, skin))
+                                .await;
+                        }
+                    }
+                    let id = account.id.clone();
+                    let result = crate::account_skin::load(root, account).await;
+                    let _ = output
+                        .send(Message::SkinLoaded(id, generation, result))
+                        .await;
+                },
+            ),
+            |message| message,
+        )
     }
 
     fn load_avatars(&mut self) -> Task<Message> {
-        self.skins.retain(|id, _| self.index.accounts.iter().any(|a| &a.id == id));
-        self.skin_requests.retain(|id, _| self.index.accounts.iter().any(|a| &a.id == id));
-        let accounts: Vec<_> = self.index.accounts.iter()
-            .filter(|a| !self.skins.contains_key(&a.id) && !self.skin_loading(&a.id)).cloned().collect();
-        Task::batch(accounts.into_iter().map(|account| self.load_avatar(account)).collect::<Vec<_>>())
+        self.skins
+            .retain(|id, _| self.index.accounts.iter().any(|a| &a.id == id));
+        self.skin_requests
+            .retain(|id, _| self.index.accounts.iter().any(|a| &a.id == id));
+        let accounts: Vec<_> = self
+            .index
+            .accounts
+            .iter()
+            .filter(|a| !self.skins.contains_key(&a.id) && !self.skin_loading(&a.id))
+            .cloned()
+            .collect();
+        Task::batch(
+            accounts
+                .into_iter()
+                .map(|account| self.load_avatar(account))
+                .collect::<Vec<_>>(),
+        )
     }
 
     pub fn retry_skins(&mut self) -> Task<Message> {
-        let accounts: Vec<_> = self.index.accounts.iter().filter(|a| {
-            !self.skin_loading(&a.id) && self.skins.get(&a.id).is_none_or(|skin| skin.warning.is_some())
-        }).cloned().collect();
-        Task::batch(accounts.into_iter().map(|account| self.load_avatar(account)).collect::<Vec<_>>())
+        let accounts: Vec<_> = self
+            .index
+            .accounts
+            .iter()
+            .filter(|a| {
+                !self.skin_loading(&a.id)
+                    && self
+                        .skins
+                        .get(&a.id)
+                        .is_none_or(|skin| skin.warning.is_some())
+            })
+            .cloned()
+            .collect();
+        Task::batch(
+            accounts
+                .into_iter()
+                .map(|account| self.load_avatar(account))
+                .collect::<Vec<_>>(),
+        )
     }
 
     pub fn has_microsoft_app(&self) -> bool {
@@ -390,23 +480,32 @@ impl State {
                         return Task::none();
                     }
                 };
-                let listener = match std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port))
-                    .and_then(|listener| { listener.set_nonblocking(true)?; Ok(listener) }) {
-                    Ok(listener) => listener,
-                    Err(error) => {
-                        self.busy = false;
-                        self.logging_in = false;
-                        self.auth_url = None;
-                        self.notice = format!("无法监听登录回调端口 {port}：{error}");
-                        return Task::none();
-                    }
-                };
+                let listener =
+                    match std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port))
+                        .and_then(|listener| {
+                            listener.set_nonblocking(true)?;
+                            Ok(listener)
+                        }) {
+                        Ok(listener) => listener,
+                        Err(error) => {
+                            self.busy = false;
+                            self.logging_in = false;
+                            self.auth_url = None;
+                            self.notice = format!("无法监听登录回调端口 {port}：{error}");
+                            return Task::none();
+                        }
+                    };
                 self.notice = match accounts_flow::open_browser(&auth_url) {
                     Ok(()) => "等待浏览器授权完成（最长等待 3 分钟）…".into(),
                     Err(error) => format!("{error}；请复制授权链接手动打开。"),
                 };
 
-                let existing_accounts: Vec<String> = self.index.accounts.iter().map(|account| account.id.clone()).collect();
+                let existing_accounts: Vec<String> = self
+                    .index
+                    .accounts
+                    .iter()
+                    .map(|account| account.id.clone())
+                    .collect();
                 let expected_state = login.state.clone();
                 Task::perform(
                     async move {
@@ -445,6 +544,55 @@ impl State {
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
+            Message::ToggleUuids => self.hide_uuids = !self.hide_uuids,
+            Message::ToggleDetails(id) => {
+                if self.details.as_ref() == Some(&id) {
+                    self.details = None;
+                } else if let Some(account) = self.index.accounts.iter().find(|a| a.id == id) {
+                    self.rename_input = account.username.clone();
+                    self.details = Some(id);
+                }
+            }
+            Message::RenameInput(value) => self.rename_input = value,
+            Message::RenameOffline(id) if !self.busy => {
+                let name = self.rename_input.trim();
+                if name.is_empty()
+                    || name.len() > 16
+                    || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                {
+                    self.notice = "名称须为 1–16 位英文字母、数字或下划线。".into();
+                    return Task::none();
+                }
+                if !self
+                    .index
+                    .accounts
+                    .iter()
+                    .any(|a| a.id == id && a.is_offline())
+                {
+                    return Task::none();
+                }
+                let renamed = AuthAccount::offline(name);
+                if renamed.id != id && self.index.accounts.iter().any(|a| a.id == renamed.id) {
+                    self.notice = "该离线账户已存在。".into();
+                    return Task::none();
+                }
+                let mut index = self.index.clone();
+                let was_active = index.active.as_ref() == Some(&id);
+                if let Some(account) = index.accounts.iter_mut().find(|a| a.id == id) {
+                    *account = renamed.clone();
+                }
+                if was_active {
+                    index.active = Some(renamed.id.clone());
+                }
+                self.details = Some(renamed.id);
+                self.notice = "离线名称已更改；UUID 和默认皮肤会随名称变化。".into();
+                self.busy = true;
+                let path = self.path.clone();
+                return Task::perform(
+                    async move { write_index(&path, index).await },
+                    Message::Saved,
+                );
+            }
             Message::SwitchMode(mode) => {
                 if self.login_mode != mode {
                     self.login_mode = mode;
@@ -468,56 +616,111 @@ impl State {
                 }
             }
             Message::ChooseSkin(id) if !self.busy => {
-                let Some(account) = self.index.accounts.iter().find(|a| a.id == id && a.is_offline()).cloned() else { return Task::none(); };
+                let Some(account) = self
+                    .index
+                    .accounts
+                    .iter()
+                    .find(|a| a.id == id && a.is_offline())
+                    .cloned()
+                else {
+                    return Task::none();
+                };
                 let root = self.path.parent().unwrap_or(Path::new(".")).to_path_buf();
                 self.busy = true;
                 let generation = self.skin_request(&id);
-                return Task::perform(async move {
-                    let Some(file) = rfd::AsyncFileDialog::new().add_filter("Minecraft 皮肤 PNG", &["png"]).pick_file().await else { return Ok(None); };
-                    tokio::task::spawn_blocking(move || crate::account_skin::save_offline(&root, &account, file.path()).map(Some))
-                        .await.map_err(|e| e.to_string())?
-                }, move |result| Message::SkinChosen(id, generation, result));
+                return Task::perform(
+                    async move {
+                        let Some(file) = rfd::AsyncFileDialog::new()
+                            .add_filter("Minecraft 皮肤 PNG", &["png"])
+                            .pick_file()
+                            .await
+                        else {
+                            return Ok(None);
+                        };
+                        tokio::task::spawn_blocking(move || {
+                            crate::account_skin::save_offline(&root, &account, file.path())
+                                .map(Some)
+                        })
+                        .await
+                        .map_err(|e| e.to_string())?
+                    },
+                    move |result| Message::SkinChosen(id, generation, result),
+                );
             }
             Message::ResetSkin(id) if !self.busy => {
-                let Some(account) = self.index.accounts.iter().find(|a| a.id == id && a.is_offline()).cloned() else { return Task::none(); };
+                let Some(account) = self
+                    .index
+                    .accounts
+                    .iter()
+                    .find(|a| a.id == id && a.is_offline())
+                    .cloned()
+                else {
+                    return Task::none();
+                };
                 let root = self.path.parent().unwrap_or(Path::new(".")).to_path_buf();
                 self.busy = true;
                 let generation = self.skin_request(&id);
-                return Task::perform(async move { crate::account_skin::reset_offline(root, account).await.map(Some) },
-                    move |result| Message::SkinChosen(id, generation, result));
+                return Task::perform(
+                    async move {
+                        crate::account_skin::reset_offline(root, account)
+                            .await
+                            .map(Some)
+                    },
+                    move |result| Message::SkinChosen(id, generation, result),
+                );
             }
             Message::RefreshSkin(id) if !self.busy => {
                 if let Some(account) = self.index.accounts.iter().find(|a| a.id == id).cloned() {
-                    if !self.skin_loading(&id) { return self.load_avatar(account); }
+                    if !self.skin_loading(&id) {
+                        return self.load_avatar(account);
+                    }
                 }
             }
             Message::SkinPreview(id, generation, skin) => {
-                if self.skin_requests.get(&id) == Some(&generation) { self.skins.insert(id, skin); }
+                if self.skin_requests.get(&id) == Some(&generation) {
+                    self.skins.insert(id, skin);
+                }
             }
             Message::SkinLoaded(id, generation, result) => {
-                if self.skin_requests.get(&id) != Some(&generation) { return Task::none(); }
+                if self.skin_requests.get(&id) != Some(&generation) {
+                    return Task::none();
+                }
                 self.skin_requests.remove(&id);
                 match result {
-                    Ok(skin) => { self.skins.insert(id, skin); },
+                    Ok(skin) => {
+                        self.skins.insert(id, skin);
+                    }
                     Err(error) => {
                         if let Some(account) = self.index.accounts.iter().find(|a| a.id == id) {
-                            let skin = self.skins.entry(id).or_insert_with(|| crate::account_skin::Skin::default_for(account));
+                            let skin = self
+                                .skins
+                                .entry(id)
+                                .or_insert_with(|| crate::account_skin::Skin::default_for(account));
                             skin.warning = Some(error);
                         }
-                    },
+                    }
                 }
             }
             Message::SkinChosen(id, generation, result) => {
-                if self.skin_requests.get(&id) != Some(&generation) { return Task::none(); }
+                if self.skin_requests.get(&id) != Some(&generation) {
+                    return Task::none();
+                }
                 self.skin_requests.remove(&id);
                 self.busy = false;
                 match result {
                     Ok(Some(skin)) => {
-                        self.notice = if skin.custom { "离线皮肤已保存；启动支持的游戏版本时自动应用。" } else { "已恢复按 UUID 自动选择的默认皮肤。" }.into();
+                        self.notice = if skin.custom {
+                            "离线皮肤已保存；启动支持的游戏版本时自动应用。"
+                        } else {
+                            "已恢复按 UUID 自动选择的默认皮肤。"
+                        }
+                        .into();
                         self.skins.insert(id, skin);
                     }
                     Ok(None) => {
-                        if let Some(account) = self.index.accounts.iter().find(|a| a.id == id).cloned() {
+                        if let Some(account) =
+                            self.index.accounts.iter().find(|a| a.id == id).cloned()
+                        {
                             return self.load_avatar(account);
                         }
                     }
@@ -554,9 +757,12 @@ impl State {
                 self.notice = format!("离线测试账户 {name} 添加成功。");
                 self.busy = true;
                 let path = self.path.clone();
-                return Task::perform(async move { write_index(&path, index).await }, Message::Saved);
+                return Task::perform(
+                    async move { write_index(&path, index).await },
+                    Message::Saved,
+                );
             }
-            Message::ClientId(value) if !self.busy => {
+            Message::ClientId(value) if !self.busy && !self.client_id_locked() => {
                 self.login_settings.client_id = value;
                 self.settings_notice = "修改尚未保存，请点击保存登录配置。".into();
             }
@@ -756,12 +962,20 @@ mod tests {
 
     #[test]
     fn failed_skins_can_retry_and_late_loads_cannot_replace_a_chosen_skin() {
-        let mut state = State::from_directory(std::env::temp_dir().join(uuid::Uuid::new_v4().to_string()));
+        let mut state =
+            State::from_directory(std::env::temp_dir().join(uuid::Uuid::new_v4().to_string()));
         let account = AuthAccount::offline("Player");
         let id = account.id.clone();
-        let _ = state.update(Message::Loaded(Ok(AccountIndex { accounts: vec![account.clone()], active: Some(id.clone()) })));
+        let _ = state.update(Message::Loaded(Ok(AccountIndex {
+            accounts: vec![account.clone()],
+            active: Some(id.clone()),
+        })));
         let first = state.skin_requests[&id];
-        let _ = state.update(Message::SkinLoaded(id.clone(), first, Err("read failed".into())));
+        let _ = state.update(Message::SkinLoaded(
+            id.clone(),
+            first,
+            Err("read failed".into()),
+        ));
         assert!(state.skin_description(&account).contains("read failed"));
         assert!(state.retry_skins().units() > 0);
         let previous = state.skin_requests[&id];
@@ -771,12 +985,20 @@ mod tests {
         skin.description = "chosen skin".into();
         skin.custom = true;
         let _ = state.update(Message::SkinChosen(id.clone(), chosen, Ok(Some(skin))));
-        let _ = state.update(Message::SkinLoaded(id.clone(), previous, Ok(crate::account_skin::Skin::default_for(&account))));
+        let _ = state.update(Message::SkinLoaded(
+            id.clone(),
+            previous,
+            Ok(crate::account_skin::Skin::default_for(&account)),
+        ));
         assert_eq!(state.skin_description(&account), "chosen skin");
         assert!(state.custom_skin(&id));
         assert!(!state.busy);
         let _ = state.update(Message::Loaded(Ok(AccountIndex::default())));
-        let _ = state.update(Message::SkinLoaded(id.clone(), previous, Err("late".into())));
+        let _ = state.update(Message::SkinLoaded(
+            id.clone(),
+            previous,
+            Err("late".into()),
+        ));
         assert!(!state.skins.contains_key(&id));
     }
 
@@ -793,7 +1015,7 @@ mod tests {
         save_login_settings(path.clone(), first.clone())
             .await
             .unwrap();
-        let mut state = State::from_directory(directory.clone());
+        let mut state = State::from_directory_with_bundled_id(directory.clone(), None);
         let _ = state.update(Message::Loaded(Ok(AccountIndex::default())));
         assert_eq!(state.login_settings, first);
         assert!(state.has_microsoft_app());
@@ -812,7 +1034,7 @@ mod tests {
             .query_pairs()
             .any(|(k, v)| k == "redirect_uri" && v == changed.redirect_uri));
         assert_eq!(
-            State::from_directory(directory.clone()).login_settings,
+            State::from_directory_with_bundled_id(directory.clone(), None).login_settings,
             changed
         );
 
@@ -837,10 +1059,41 @@ mod tests {
         assert!(!state.busy);
         // Corrupt settings must be reported rather than silently overridden by defaults.
         tokio::fs::write(&path, "invalid json").await.unwrap();
-        let broken = State::from_directory(directory);
+        let broken = State::from_directory_with_bundled_id(directory, None);
         assert!(!broken.has_microsoft_app());
         assert!(broken.settings_notice.contains("读取失败"));
         tokio::fs::remove_file(path).await.unwrap();
+    }
+
+    #[test]
+    fn bundled_client_id_overrides_saved_id_and_cannot_be_edited() {
+        let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/test-fixtures")
+            .join(format!("bundled-id-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let saved = LoginSettings {
+            client_id: "12345678-1234-1234-1234-123456789abc".into(),
+            redirect_uri: "http://localhost:53683/oauth/callback".into(),
+        };
+        std::fs::write(
+            directory.join("microsoft-login.json"),
+            serde_json::to_vec(&saved).unwrap(),
+        )
+        .unwrap();
+        let bundled = "abcdefab-1234-1234-1234-123456789abc";
+        let mut state =
+            State::from_directory_with_bundled_id(directory.clone(), Some(bundled.into()));
+        assert!(state.client_id_locked());
+        assert_eq!(state.login_settings.client_id, bundled);
+        assert_eq!(state.config.as_ref().unwrap().client_id, bundled);
+        assert_eq!(state.login_settings.redirect_uri, saved.redirect_uri);
+        state.busy = false;
+        let _ = state.update(Message::ClientId(saved.client_id.clone()));
+        assert_eq!(state.login_settings.client_id, bundled);
+        let unlocked = State::from_directory_with_bundled_id(directory.clone(), None);
+        assert!(!unlocked.client_id_locked());
+        assert_eq!(unlocked.login_settings, saved);
+        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
@@ -913,7 +1166,7 @@ mod tests {
     fn mode_switch_and_cancel_reset_state() {
         let mut state = State::default();
         assert_eq!(state.login_mode, LoginMode::Browser);
-        
+
         let _ = state.update(Message::SwitchMode(LoginMode::DeviceCode));
         assert_eq!(state.login_mode, LoginMode::DeviceCode);
 
@@ -939,7 +1192,8 @@ mod tests {
     #[tokio::test]
     async fn adding_offline_account_updates_index_and_description() {
         use iced::futures::StreamExt;
-        let directory = std::env::temp_dir().join(format!("memoria-account-{}", uuid::Uuid::new_v4()));
+        let directory =
+            std::env::temp_dir().join(format!("memoria-account-{}", uuid::Uuid::new_v4()));
         let mut state = State::from_directory(directory.clone());
         let _ = state.update(Message::Loaded(Ok(AccountIndex::default())));
         state.offline_input = "Alex".into();

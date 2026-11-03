@@ -2,6 +2,11 @@ use super::*;
 use crate::project_menu::Message as Menu;
 
 fn open(app: &mut Launcher, id: &str) {
+    if app.project_menu.menu.is_none() && app.project_menu.motion.content().is_some() {
+        let _ = app.update(Message::Animate(
+            app.animation_time + crate::motion::CLOSE_DURATION,
+        ));
+    }
     let mut ui = simulator(app);
     ui.click(iced_test::selector::id(format!("project-more-{id}")))
         .unwrap();
@@ -16,6 +21,33 @@ fn open(app: &mut Launcher, id: &str) {
         app.project_menu.menu.as_ref().unwrap().project.instance_id,
         id
     );
+}
+
+#[tokio::test]
+async fn menu_exit_retains_drawing_blocks_actions_and_finishes_on_the_global_clock() {
+    let mut app = populated().await;
+    let id = app.active.clone();
+    let _ = app.update(Message::ProjectMenu(Menu::Open(id)));
+    let _ = app.update(Message::Animate(
+        app.animation_time + crate::motion::OPEN_DURATION,
+    ));
+    let _ = app.update(Message::ProjectMenu(Menu::Close));
+    assert!(app.project_menu.menu.is_none());
+    assert!(app.project_menu.motion.content().is_some());
+    assert!(app.animating());
+    let messages = click(&mut app, "在资源管理器中打开");
+    assert!(!messages
+        .iter()
+        .any(|m| matches!(m, Message::ProjectMenu(Menu::OpenDirectory))));
+    assert!(!messages.iter().any(|m| matches!(m, Message::Navigate(_))));
+    let _ = app.update(Message::Animate(
+        app.animation_time + crate::motion::CLOSE_DURATION,
+    ));
+    assert!(app.project_menu.motion.content().is_none());
+    assert!(!app.animating());
+    assert!(click(&mut app, "游戏下载")
+        .iter()
+        .any(|m| matches!(m, Message::Navigate(Page::Download))));
 }
 #[tokio::test]
 async fn project_menu_controls_target_the_row_and_dismiss_without_clicking_through() {
@@ -169,6 +201,9 @@ async fn capture_project_menu() {
         ));
         let id = app.active.clone();
         let _ = app.update(Message::ProjectMenu(Menu::Open(id.clone())));
+        let _ = app.update(Message::Animate(
+            app.animation_time + crate::motion::OPEN_DURATION,
+        ));
         simulator(&app)
             .snapshot(&app.theme())
             .unwrap()

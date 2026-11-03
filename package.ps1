@@ -51,6 +51,10 @@ $McpDestExe = Join-Path $DistDir "mc-mcp.exe"
 Copy-Item -Path $McpSourceExe -Destination $McpDestExe -Force
 Copy-Item -LiteralPath (Join-Path $ScriptDir "THIRD_PARTY_NOTICES.md") -Destination (Join-Path $DistDir "THIRD_PARTY_NOTICES.md") -Force
 
+. (Join-Path $ScriptDir "scripts\windows-executable.ps1")
+Set-WindowsExecutableIntegrity -LiteralPath $DestExe
+Set-WindowsExecutableIntegrity -LiteralPath $McpDestExe
+
 $FileInfo = Get-Item $DestExe
 $FileHash = (Get-FileHash -Path $DestExe -Algorithm SHA256).Hash
 $SizeMB = [math]::Round($FileInfo.Length / 1MB, 2)
