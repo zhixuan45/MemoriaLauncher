@@ -620,7 +620,10 @@ fn modal_view(app: &Launcher, modal: Modal) -> Element<'_, Message> {
                                     .style(theme::quiet)
                                     .on_press(Message::Accounts(
                                         crate::accounts::Message::OpenBrowser(
-                                            verify_url.to_string(),
+                                            start
+                                                .verification_uri_complete
+                                                .clone()
+                                                .unwrap_or_else(|| verify_url.to_string()),
                                         )
                                     )),
                                 button(label("取消登录", 12.))

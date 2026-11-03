@@ -1175,6 +1175,7 @@ mod tests {
             user_code: "ABCD".into(),
             device_code: "DC123".into(),
             verification_uri: "https://microsoft.com/link".into(),
+            verification_uri_complete: None,
             expires_in: 900,
             interval: 5,
             message: None,

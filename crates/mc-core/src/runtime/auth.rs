@@ -5,6 +5,14 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::RwLock;
 
+pub mod littleskin;
+pub use littleskin::{
+    LittleSkinAuthConfig, LittleSkinAuthClient, LittleSkinPollResult,
+    LittleSkinTokenResponse, LITTLESKIN_DEFAULT_LAUNCHER_SCOPE,
+    LITTLESKIN_DEFAULT_LINK_URI, LITTLESKIN_DEFAULT_USER_READ_SCOPE,
+    LITTLESKIN_DEVICE_CODE_ENDPOINT, LITTLESKIN_TOKEN_ENDPOINT,
+};
+
 /// 由正式认证 Provider 返回；不要将凭据存入实例、计划、CLI 参数或日志。
 pub struct AuthSession {
     pub username: String,
@@ -28,6 +36,8 @@ pub struct DeviceCodeStart {
     pub user_code: String,
     pub device_code: String,
     pub verification_uri: String,
+    #[serde(default)]
+    pub verification_uri_complete: Option<String>,
     pub expires_in: u64,
     pub interval: u64,
     pub message: Option<String>,
