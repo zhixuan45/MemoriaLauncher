@@ -273,7 +273,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Motion<'_, Message> {
         self.content.as_widget().children()
     }
     fn diff(&self, tree: &mut Tree) {
-        self.content.as_widget().diff(tree);
+        tree.diff(self.content.as_widget());
     }
     fn size(&self) -> Size<Length> {
         self.content.as_widget().size()

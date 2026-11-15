@@ -91,7 +91,11 @@ async fn home_new_chat_project_selection_and_conversation_search_are_real_contro
     let _ = app.update(Message::Animate(
         app.animation_time + crate::motion::PAGE_DURATION,
     ));
-    assert!(simulator(&app).find("今天想做些什么？").is_ok());
+    let welcome = format!(
+        "你想让我们在{}内做些什么？",
+        app.workspace.current.project.as_ref().unwrap().name
+    );
+    assert!(simulator(&app).find(welcome).is_ok());
     let first = app.workspace.current.id;
     app.ai.connection.config.model = "fixture-model".into();
     let _ = app.update(Message::Ai(ai::Message::Prompt("优化我的生存世界".into())));
@@ -347,4 +351,89 @@ async fn mcp_write_categories_are_separate_drafts_and_examples_are_reachable() {
         m,
         Message::McpSettings(crate::mcp_settings::Message::CopyQuestExample)
     )));
+}
+
+#[tokio::test]
+async fn api_format_tool_mode_and_plan_approval_controls_work_end_to_end() {
+    use iced::futures::StreamExt;
+    let mut app = populated().await;
+    app.viewport = Size::new(1024., 680.);
+    let _ = app.update(Message::Ai(ai::Message::OpenSettings));
+    let _ = app.update(Message::Animate(
+        app.animation_time + crate::motion::PAGE_DURATION,
+    ));
+    for message in click(&mut app, "Chat Completions") {
+        let _ = app.update(message);
+    }
+    assert_eq!(
+        app.ai_settings.api_format,
+        crate::api_client::ApiFormat::ChatCompletions
+    );
+
+    let _ = app.update(Message::Navigate(Page::Ai));
+    let _ = app.update(Message::Animate(
+        app.animation_time + crate::motion::PAGE_DURATION,
+    ));
+    assert_eq!(app.ai.tool_mode, crate::ai_tools::ToolMode::ReadAndPlan);
+    for message in click(&mut app, "工具: 只读与计划") {
+        let _ = app.update(message);
+    }
+    assert_eq!(app.ai.tool_mode, crate::ai_tools::ToolMode::ReadOnly);
+    assert!(simulator(&app).find("工具: 仅只读").is_ok());
+
+    let root = std::env::temp_dir().join(format!("memoria-ai-ui-plan-{}", uuid::Uuid::new_v4()));
+    let instance_id = "versions/1.21.1".to_owned();
+    let base = root.join(&instance_id);
+    std::fs::create_dir_all(base.join("config")).unwrap();
+    std::fs::write(
+        base.join("1.21.1.json"),
+        r#"{"id":"1.21.1","clientVersion":"1.21.1","mainClass":"net.minecraft.client.main.Main","libraries":[]}"#,
+    )
+    .unwrap();
+    std::fs::write(base.join("1.21.1.jar"), b"fixture").unwrap();
+    let cfg_path = base.join("config/ai_test.json");
+    std::fs::create_dir_all(cfg_path.parent().unwrap()).unwrap();
+    std::fs::write(&cfg_path, r#"{"enabled":false}"#).unwrap();
+    let preview = mc_core::service::instance_write::prepare_local(
+        &root,
+        &instance_id,
+        &mc_core::service::instance_write::Change::Config {
+            path: "config/ai_test.json".into(),
+            content: r#"{"enabled":true}"#.into(),
+        },
+    )
+    .await
+    .unwrap();
+    let plan = crate::ai_tools::PendingPlan::from_preview(
+        root.clone(),
+        "修改 config/ai_test.json".into(),
+        &preview,
+    );
+    app.ai.messages.push(crate::api_client::ChatMessage::user("修改配置".into()));
+    app.ai.messages.push(crate::api_client::ChatMessage::assistant("已生成计划".into()));
+    app.ai.pending_plans.push(plan);
+    let _ = app.update(Message::Animate(
+        app.animation_time + crate::motion::PAGE_DURATION,
+    ));
+    assert!(simulator(&app).find("批准并应用").is_ok());
+    let approve_msgs = click(&mut app, "批准并应用");
+    let mut tasks = vec![];
+    for message in approve_msgs {
+        tasks.push(app.update(message));
+    }
+    while let Some(task) = tasks.pop() {
+        if let Some(mut stream) = iced_test::runtime::task::into_stream(task) {
+            while let Some(action) = stream.next().await {
+                if let iced_test::runtime::Action::Output(msg) = action {
+                    tasks.push(app.update(msg));
+                }
+            }
+        }
+    }
+    assert_eq!(
+        app.ai.pending_plans[0].status,
+        crate::ai_tools::PlanStatus::Applied
+    );
+    assert_eq!(std::fs::read_to_string(&cfg_path).unwrap(), r#"{"enabled":true}"#);
+    let _ = std::fs::remove_dir_all(&root);
 }

@@ -1,0 +1,65 @@
+   Compiling desktop v0.1.0 (C:\Users\JuziD\proj\minecraftLauncher\apps\desktop)
+warning: unused import: `pack_export`
+ --> apps\desktop\src\pack_ui_tests.rs:4:5
+  |
+4 |     pack_export,
+  |     ^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused imports: `Arc`, `Mutex`, and `collections::HashMap`
+  --> apps\desktop\src\pack_ui_tests.rs:8:5
+   |
+ 8 |     collections::HashMap,
+   |     ^^^^^^^^^^^^^^^^^^^^
+...
+11 |     sync::{Arc, Mutex},
+   |            ^^^  ^^^^^
+
+warning: unused import: `AsyncReadExt`
+  --> apps\desktop\src\pack_ui_tests.rs:13:17
+   |
+13 | use tokio::io::{AsyncReadExt, AsyncWriteExt};
+   |                 ^^^^^^^^^^^^
+
+warning: unused import: `AsyncWriteExt`
+  --> apps\desktop\src\pack_ui_tests.rs:13:31
+   |
+13 | use tokio::io::{AsyncReadExt, AsyncWriteExt};
+   |                               ^^^^^^^^^^^^^
+
+warning: function `install` is never used
+   --> apps\desktop\src\download.rs:252:8
+    |
+252 | pub fn install(client: DownloadClient, root: PathBuf, id: String) -> Task<Message> {
+    |        ^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: struct `Fixture` is never constructed
+  --> apps\desktop\src\pack_ui_tests.rs:14:8
+   |
+14 | struct Fixture {
+   |        ^^^^^^^
+
+warning: function `sha1_fixture` is never used
+   --> apps\desktop\src\pack_ui_tests.rs:114:4
+    |
+114 | fn sha1_fixture(bytes: &[u8]) -> String {
+    |    ^^^^^^^^^^^^
+
+warning: function `pack` is never used
+   --> apps\desktop\src\pack_ui_tests.rs:141:4
+    |
+141 | fn pack() -> Vec<u8> {
+    |    ^^^^
+
+warning: `desktop` (bin "desktop" test) generated 8 warnings (run `cargo fix --bin "desktop" -p desktop --tests` to apply 3 suggestions)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 9.85s
+     Running unittests src\main.rs (target\debug\deps\desktop-b59f7c62c11b0e26.exe)
+
+running 1 test
+test interaction_tests::resource_search_and_result_controls_are_clickable_at_both_sizes ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 169 filtered out; finished in 8.21s
+

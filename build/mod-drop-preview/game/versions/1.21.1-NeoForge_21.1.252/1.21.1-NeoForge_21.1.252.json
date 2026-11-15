@@ -1,0 +1,10 @@
+{
+  "id": "1.21.1-NeoForge_21.1.252",
+  "libraries": [
+    {
+      "name": "net.fabricmc:fabric-loader:0.16.0"
+    }
+  ],
+  "clientVersion": "1.21.1",
+  "mainClass": "net.minecraft.client.main.Main"
+}

@@ -14,7 +14,6 @@ use std::path::PathBuf;
 
 pub const CATEGORIES: [&str; 5] = ["游戏版本", "Mod", "整合包", "资源包", "光影包"];
 const TYPES: [&str; 3] = ["全部版本", "正式版", "快照版"];
-const LOADERS: [&str; 5] = ["全部加载器", "原版", "Fabric", "Forge", "NeoForge"];
 const SORT: [&str; 2] = ["最新发布", "最早发布"];
 const TABS: [&str; 4] = ["版本介绍", "版本文件", "配置要求", "相关资源"];
 
@@ -25,7 +24,6 @@ pub enum Message {
     Resources(crate::resources::Message),
     Search(String),
     VersionType(&'static str),
-    Loader(&'static str),
     Sort(&'static str),
     Select(String),
     Tab(usize),
@@ -47,7 +45,6 @@ pub struct State {
     pub loading: bool,
     loaded: bool,
     version_type: &'static str,
-    loader: &'static str,
     sort: &'static str,
     pub notice: String,
     pub client: Result<DownloadClient, String>,
@@ -72,7 +69,6 @@ impl State {
             loading: false,
             loaded: false,
             version_type: TYPES[1],
-            loader: LOADERS[0],
             sort: SORT[0],
             notice: format!(
                 "下载源：{} · {} 个并行下载",
@@ -134,8 +130,6 @@ impl State {
                             && v.version_type == GameVersionType::Release)
                         || (self.version_type == TYPES[2]
                             && v.version_type == GameVersionType::Snapshot))
-                    && (self.loader == LOADERS[0]
-                        || v.supported_loaders.iter().any(|l| l == self.loader))
             })
             .collect();
         versions.sort_by_key(|v| v.release_time);
@@ -181,10 +175,6 @@ impl State {
             }
             Message::VersionType(v) => {
                 self.version_type = v;
-                self.reconcile_selection();
-            }
-            Message::Loader(v) => {
-                self.loader = v;
                 self.reconcile_selection();
             }
             Message::Sort(v) => self.sort = v,
@@ -399,22 +389,23 @@ pub fn view(state: &State, cards: f32) -> Element<'_, Message> {
         if state.filtered().is_empty() {
             list = list.push(
                 None,
-                label(
-                    if state.loading {
-                        "正在读取版本目录…"
-                    } else {
-                        "没有匹配的版本，请调整搜索或筛选条件。"
-                    },
-                    13.,
-                )
-                .color(MUTED),
+                crate::motion::reveal_with(
+                    ("download-empty", state.loading),
+                    crate::motion::LOADING_DURATION,
+                    label(
+                        if state.loading {
+                            "正在读取版本目录…"
+                        } else {
+                            "没有匹配的版本，请调整搜索或筛选条件。"
+                        },
+                        13.,
+                    )
+                    .color(MUTED),
+                ),
             );
         }
         let filters = row![
             pick_list(TYPES, Some(state.version_type), Message::VersionType)
-                .text_size(11)
-                .width(Fill),
-            pick_list(LOADERS, Some(state.loader), Message::Loader)
                 .text_size(11)
                 .width(Fill),
             pick_list(SORT, Some(state.sort), Message::Sort)
@@ -472,21 +463,45 @@ pub fn view(state: &State, cards: f32) -> Element<'_, Message> {
         .spacing(12)
         .align_y(Alignment::Center),
         label("选择版本、Mod 或整合包，快速开始你的冒险", 14.).color(MUTED),
-        text_input(
-            "搜索游戏版本 / Mod / 整合包…",
-            if state.category == 0 {
-                &state.query
+        {
+            let placeholder = if state.category == 0 {
+                "搜索原版游戏版本（如 1.21.1）…".to_string()
             } else {
-                &state.resources.query
+                format!("搜索{}名称…", CATEGORIES[state.category])
+            };
+            let search_input = text_input(
+                &placeholder,
+                if state.category == 0 {
+                    &state.query
+                } else {
+                    &state.resources.query
+                },
+            )
+            .style(theme::input)
+            .on_input(Message::Search)
+            .on_submit_maybe(
+                (state.category != 0)
+                    .then_some(Message::Resources(crate::resources::Message::Search)),
+            )
+            .padding(12)
+            .size(14)
+            .width(Fill);
+            if state.category == 0 {
+                row![search_input]
+            } else {
+                row![
+                    search_input,
+                    button(label("搜索", 13.))
+                        .padding([12, 18])
+                        .style(theme::action)
+                        .on_press_maybe((!state.resources.loading).then_some(
+                            Message::Resources(crate::resources::Message::Search),
+                        )),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center)
             }
-        )
-        .style(theme::input)
-        .on_input(Message::Search)
-        .on_submit_maybe(
-            (state.category != 0).then_some(Message::Resources(crate::resources::Message::Search))
-        )
-        .padding(12)
-        .size(14),
+        },
         categories,
     ]
     .spacing(12);

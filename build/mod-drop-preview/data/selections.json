@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "collections": [
+    {
+      "root": "\\\\?\\C:\\Users\\JuziD\\proj\\minecraftLauncher\\build\\mod-drop-preview\\game",
+      "home": "versions/1.20.1-Fabric",
+      "ai": "versions/1.20.1-Fabric"
+    }
+  ],
+  "last_launched": null
+}

@@ -216,6 +216,11 @@ async fn resourcepacks_and_shaders_use_the_correct_instance_directories() {
     ] {
         let root = fixture();
         let bytes = archive(&[("pack.mcmeta", b"{}")]);
+        // Packs remain installable even when Modrinth lists another game version.
+        let profile = root.join("versions/test/test.json");
+        let mut metadata: Value = serde_json::from_slice(&fs::read(&profile).unwrap()).unwrap();
+        metadata["clientVersion"] = "1.20.1".into();
+        fs::write(&profile, serde_json::to_vec(&metadata).unwrap()).unwrap();
         let server = server(bytes.clone(), vec![], kind).await;
         let preview = prepare_with(
             request(root.clone(), kind),

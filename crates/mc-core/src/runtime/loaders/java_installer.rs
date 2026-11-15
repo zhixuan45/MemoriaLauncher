@@ -31,8 +31,14 @@ pub(super) async fn run(java: &Path, installer: &Path, work: &Path) -> LauncherR
     #[cfg(windows)]
     command.creation_flags(0x08000000);
     let mut child = command.spawn()?;
-    let stdout = child.stdout.take().unwrap();
-    let stderr = child.stderr.take().unwrap();
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| invalid("无法捕获官方安装器标准输出"))?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| invalid("无法捕获官方安装器标准错误"))?;
     let result = tokio::time::timeout(Duration::from_secs(600), async {
         let (status, out, err) = tokio::join!(child.wait(), drain(stdout), drain(stderr));
         Ok::<_, std::io::Error>((status?, out?, err?))
@@ -46,7 +52,10 @@ pub(super) async fn run(java: &Path, installer: &Path, work: &Path) -> LauncherR
                 String::from_utf8_lossy(&err)
             );
             let (safe, _) = super::super::logs::redact(&text);
-            std::fs::write(work.parent().unwrap().join("installer.log"), safe)?;
+            let stage = work
+                .parent()
+                .ok_or_else(|| invalid("安装器工作目录无效"))?;
+            std::fs::write(stage.join("installer.log"), safe)?;
             if !status.success() {
                 return Err(invalid(format!("官方安装器退出失败：{status}")));
             }

@@ -62,6 +62,27 @@ impl Plan {
 fn error(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
+pub fn available_name(root: &Path, name: &str, minecraft: &str) -> Result<String, String> {
+    let name = name.trim();
+    crate::runtime::layout::validate_id(name).map_err(error)?;
+    if name.len() > 150 {
+        return Err("实例名称过长".into());
+    }
+    for n in 0..u32::MAX {
+        let candidate = if n == 0 {
+            name.to_owned()
+        } else {
+            format!("{name}-{n}")
+        };
+        // The shared vanilla directory is also reserved when it is not installed yet.
+        if candidate != minecraft
+            && !root.join("versions").join(&candidate).try_exists().map_err(error)?
+        {
+            return Ok(candidate);
+        }
+    }
+    Err("无法分配实例名称".into())
+}
 pub async fn preview(request: Request, client: DownloadClient) -> Result<Plan, String> {
     preview_with(request, client.clone(), Catalog::new(client)).await
 }
@@ -70,21 +91,13 @@ pub(crate) async fn preview_with(
     client: DownloadClient,
     catalog: Catalog,
 ) -> Result<Plan, String> {
-    component(&request.target)?;
+    crate::runtime::layout::validate_id(&request.target).map_err(error)?;
     component(&request.minecraft)?;
     request.root = GameLayout::new(&request.root)
         .map_err(error)?
         .root()
         .to_owned();
-    if request.target == request.minecraft {
-        return Err("新实例名称不能与共享原版版本 ID 相同".into());
-    }
-    if files::safe_join(&request.root, &format!("versions/{}", request.target))
-        .map_err(error)?
-        .exists()
-    {
-        return Err("目标实例已存在，不会覆盖".into());
-    }
+    request.target = available_name(&request.root, &request.target, &request.minecraft)?;
     if let Some(pack) = &request.pack {
         if pack.minecraft != request.minecraft || pack.loader != request.loader {
             return Err("Minecraft 或加载器选择与整合包清单不一致".into());

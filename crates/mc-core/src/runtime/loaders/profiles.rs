@@ -40,13 +40,31 @@ pub(super) fn validate(profile: &Value, plan: &Plan) -> LauncherResult<()> {
         return Err(invalid("加载器缺少启动主类"));
     }
     let expected = format!("{}{}", plan.kind.coordinate(), plan.version);
-    if !profile["libraries"].as_array().is_some_and(|libs| {
+    let declared_library = profile["libraries"].as_array().is_some_and(|libs| {
         libs.iter().any(|lib| {
             lib["name"]
                 .as_str()
                 .is_some_and(|name| name == expected || name.starts_with(&format!("{expected}:")))
         })
-    }) {
+    });
+    // Modern NeoForge declares its version in launch arguments and generates its
+    // patched client through the installer, without a neoforge library entry.
+    let declared_argument = plan.kind == Kind::NeoForge
+        && profile["arguments"]["game"].as_array().is_some_and(|args| {
+            let mut declarations = Vec::new();
+            for (index, arg) in args.iter().enumerate() {
+                if arg.as_str() == Some("--fml.neoForgeVersion") {
+                    declarations.push(args.get(index + 1).and_then(Value::as_str));
+                } else if let Some(value) = arg
+                    .as_str()
+                    .and_then(|v| v.strip_prefix("--fml.neoForgeVersion="))
+                {
+                    declarations.push(Some(value));
+                }
+            }
+            !declarations.is_empty() && declarations.iter().all(|v| *v == Some(plan.version.as_str()))
+        });
+    if !declared_library && !declared_argument {
         return Err(invalid("加载器配置未声明所选加载器的确切版本"));
     }
     if profile
@@ -142,9 +160,13 @@ pub(super) async fn libraries(
     Ok(files.into_values().collect())
 }
 
-pub(super) fn normalized(profile: &Value, plan: &Plan) -> Value {
+pub(super) fn normalized(profile: &Value, plan: &Plan) -> LauncherResult<Value> {
     let mut profile = profile.clone();
     profile["id"] = plan.target.clone().into();
-    profile["inheritsFrom"] = plan.base.split_once('/').unwrap().1.into();
-    profile
+    let (_, base_id) = plan
+        .base
+        .split_once('/')
+        .ok_or_else(|| invalid("基础实例标识无效"))?;
+    profile["inheritsFrom"] = base_id.into();
+    Ok(profile)
 }

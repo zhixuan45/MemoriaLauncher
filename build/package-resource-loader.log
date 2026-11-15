@@ -1,0 +1,56 @@
+   Compiling image v0.25.10
+   Compiling iced_graphics v0.14.0
+   Compiling mc-core v0.1.0 (C:\Users\JuziD\proj\minecraftLauncher\crates\mc-core)
+   Compiling iced_tiny_skia v0.14.1
+   Compiling iced_wgpu v0.14.0
+   Compiling iced_program v0.14.0
+   Compiling iced_winit v0.14.1
+   Compiling iced_renderer v0.14.0
+   Compiling iced_widget v0.14.2
+   Compiling iced v0.14.0
+   Compiling mc-mcp v0.1.0 (C:\Users\JuziD\proj\minecraftLauncher\crates\mc-mcp)
+   Compiling desktop v0.1.0 (C:\Users\JuziD\proj\minecraftLauncher\apps\desktop)
+warning: variants `InstallProgress` and `Installed` are never constructed
+  --> apps\desktop\src\download.rs:33:5
+   |
+21 | pub enum Message {
+   |          ------- variants in this enum
+...
+33 |     InstallProgress(DownloadProgress),
+   |     ^^^^^^^^^^^^^^^
+34 |     Installed(String, PathBuf, Result<(), String>),
+   |     ^^^^^^^^^
+   |
+   = note: `Message` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `install` is never used
+   --> apps\desktop\src\download.rs:252:8
+    |
+252 | pub fn install(client: DownloadClient, root: PathBuf, id: String) -> Task<Message> {
+    |        ^^^^^^^
+
+warning: method `labeled_view` is never used
+  --> apps\desktop\src\motion.rs:91:12
+   |
+74 | impl Toggle {
+   | ----------- method in this implementation
+...
+91 |     pub fn labeled_view<'a, Message: Clone + 'a>(
+   |            ^^^^^^^^^^^^
+
+warning: method `selected_instance` is never used
+   --> apps\desktop\src\resources.rs:163:12
+    |
+131 | impl State {
+    | ---------- method in this implementation
+...
+163 |     pub fn selected_instance(&self) -> Option<&InstanceChoice> {
+    |            ^^^^^^^^^^^^^^^^^
+
+warning: `desktop` (bin "desktop") generated 4 warnings
+    Finished `release` profile [optimized] target(s) in 2m 16s
+processed file: C:\Users\JuziD\proj\minecraftLauncher\dist\MemoriaLauncher.exe
+Successfully processed 1 files; Failed processing 0 files
+processed file: C:\Users\JuziD\proj\minecraftLauncher\dist\mc-mcp.exe
+Successfully processed 1 files; Failed processing 0 files

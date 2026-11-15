@@ -328,8 +328,8 @@ async fn prepare_with(
         if title.is_empty() {
             title = project_meta["title"].as_str().unwrap_or(&project).into();
         }
-        if !contains(&metadata["game_versions"], game)
-            || (kind == ResourceKind::Mod && !contains(&metadata["loaders"], loader))
+        if kind == ResourceKind::Mod
+            && (!contains(&metadata["game_versions"], game) || !contains(&metadata["loaders"], loader))
         {
             return Err(format!(
                 "{} 不兼容目标 Minecraft {game} / {loader}",

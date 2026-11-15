@@ -1,25 +1,32 @@
 use crate::{
     ai::{Message, State},
+    ai_tools::{PendingPlan, PlanStatus},
     api_client::Role,
     assets::{icon, Icon},
     motion_renderer::Element,
     theme::{self, bold, label, GREEN, MUTED, WHITE},
-    workspace::ConversationInfo,
+    workspace::{ConversationInfo, Project},
 };
 use iced::{
-    widget::{button, column, container, row, scrollable, text_input, tooltip, Space},
+    widget::{button, column, container, pick_list, row, scrollable, text_input, tooltip, Space},
     Alignment, Fill,
 };
 
-pub fn view<'a>(state: &'a State, info: &'a ConversationInfo, cards: f32) -> Element<'a, Message> {
+pub fn view<'a>(
+    state: &'a State,
+    info: &'a ConversationInfo,
+    cards: f32,
+    projects: Vec<Project>,
+) -> Element<'a, Message> {
     let empty = state.messages.is_empty()
         && state.pending.is_none()
         && state.failed.is_none()
         && !state.attachments.has_content()
         && !state.attachments.menu_open
-        && state.crash_log.is_none();
+        && state.crash_log.is_none()
+        && state.pending_plans.is_empty();
     let composer: Element<'_, Message> = container(
-        scrollable(composer(state, info))
+        scrollable(composer(state, info, projects))
             .direction(theme::scroll_direction())
             .height(iced::Length::Shrink),
     )
@@ -31,7 +38,18 @@ pub fn view<'a>(state: &'a State, info: &'a ConversationInfo, cards: f32) -> Ele
             Space::new().height(iced::Length::FillPortion(3)),
             container(
                 column![
-                    bold("今天想做些什么？", 30.),
+                    bold(
+                        info.project.as_ref().map_or_else(
+                            || "你想让我们做些什么？".to_string(),
+                            |project| format!("你想让我们在{}内做些什么？", project.name),
+                        ),
+                        if info.project.as_ref().is_some_and(|p| p.name.chars().count() > 20) {
+                            26.
+                        } else {
+                            30.
+                        },
+                    )
+                    .align_x(Alignment::Center),
                     label("围绕你的 Minecraft 实例，开始一次对话", 14.).color(MUTED),
                     Space::new().height(16),
                     composer,
@@ -56,34 +74,65 @@ pub fn view<'a>(state: &'a State, info: &'a ConversationInfo, cards: f32) -> Ele
             );
         }
         if let Some(prompt) = &state.pending {
-            transcript = transcript
-                .push(
-                    (info.id, state.messages.len(), true),
-                    crate::motion::reveal(
-                        ("pending", info.id, state.messages.len()),
-                        bubble(prompt, true),
-                    ),
-                )
-                .push(
+            transcript = transcript.push(
+                (info.id, state.messages.len(), true),
+                crate::motion::reveal(
+                    ("pending", info.id, state.messages.len()),
+                    bubble(prompt, true),
+                ),
+            );
+            if !state.streaming_reply.is_empty() {
+                let stream_key = (info.id, state.messages.len() + 10_000, false);
+                transcript = transcript.push(
+                    stream_key,
+                    crate::motion::reveal(stream_key, bubble(&state.streaming_reply, false)),
+                );
+            }
+            let status_text = state
+                .tool_status
+                .as_deref()
+                .unwrap_or(if state.streaming_reply.is_empty() {
+                    "正在回复…"
+                } else {
+                    "正在生成…"
+                });
+            transcript = transcript.push(
                     (info.id, state.messages.len(), false),
                     crate::motion::reveal_with(
                         ("reply-loading", info.id, state.messages.len()),
                         crate::motion::LOADING_DURATION,
-                        label("正在回复…", 12.).color(MUTED),
+                        label(status_text, 12.).color(MUTED),
                     ),
                 );
         }
+        if !state.pending_plans.is_empty() {
+            for (idx, plan) in state.pending_plans.iter().enumerate() {
+                let plan_key = (info.id, 20_000 + idx, false);
+                transcript = transcript.push(
+                    plan_key,
+                    crate::motion::reveal(plan_key, plan_card(plan, state.plan_busy.as_deref())),
+                );
+            }
+        }
         if let Some(prompt) = &state.failed {
+            let failed_prompt_key = (info.id, state.messages.len(), true);
+            let failed_retry_key = (info.id, state.messages.len(), false);
             transcript = transcript
-                .push((info.id, state.messages.len(), true), bubble(prompt, true))
                 .push(
-                    (info.id, state.messages.len(), false),
-                    button(label("重试发送", 12.))
-                        .padding(8)
-                        .style(theme::quiet)
-                        .on_press_maybe(
-                            (!state.busy && !state.loading_log).then_some(Message::Retry),
-                        ),
+                    failed_prompt_key,
+                    crate::motion::reveal(failed_prompt_key, bubble(prompt, true)),
+                )
+                .push(
+                    failed_retry_key,
+                    crate::motion::reveal(
+                        failed_retry_key,
+                        button(label("重试发送", 12.))
+                            .padding(8)
+                            .style(theme::quiet)
+                            .on_press_maybe(
+                                (!state.busy && !state.loading_log).then_some(Message::Retry),
+                            ),
+                    ),
                 );
         }
         column![
@@ -111,7 +160,11 @@ pub fn view<'a>(state: &'a State, info: &'a ConversationInfo, cards: f32) -> Ele
         .into()
 }
 
-fn composer<'a>(state: &'a State, info: &'a ConversationInfo) -> Element<'a, Message> {
+fn composer<'a>(
+    state: &'a State,
+    info: &'a ConversationInfo,
+    projects: Vec<Project>,
+) -> Element<'a, Message> {
     let enabled = !state.busy && !state.loading_log && !state.attachments.loading();
     let mut body = column![crate::attachments_view::view(state)]
         .spacing(12)
@@ -157,26 +210,43 @@ fn composer<'a>(state: &'a State, info: &'a ConversationInfo) -> Element<'a, Mes
             style.border.width = 0.;
             style
         });
-    let send = container(tooltip(
-        button(icon(
-            Icon::ArrowUp,
-            if enabled && (!state.prompt.trim().is_empty() || !state.attachments.files.is_empty()) {
-                iced::Color::BLACK
-            } else {
-                MUTED
-            },
-            19.,
+    let send: Element<'_, Message> = if state.busy {
+        container(tooltip(
+            button(icon(Icon::Pause, iced::Color::BLACK, 19.))
+                .padding(11)
+                .style(theme::action)
+                .on_press(Message::Stop),
+            "停止生成",
+            tooltip::Position::Top,
         ))
-        .padding(11)
-        .style(theme::action)
-        .on_press_maybe(
-            (enabled && (!state.prompt.trim().is_empty() || !state.attachments.files.is_empty()))
+        .id("ai-stop")
+        .into()
+    } else {
+        container(tooltip(
+            button(icon(
+                Icon::ArrowUp,
+                if enabled
+                    && (!state.prompt.trim().is_empty() || !state.attachments.files.is_empty())
+                {
+                    iced::Color::BLACK
+                } else {
+                    MUTED
+                },
+                19.,
+            ))
+            .padding(11)
+            .style(theme::action)
+            .on_press_maybe(
+                (enabled
+                    && (!state.prompt.trim().is_empty() || !state.attachments.files.is_empty()))
                 .then_some(Message::Submit),
-        ),
-        "发送",
-        tooltip::Position::Top,
-    ))
-    .id("ai-send");
+            ),
+            "发送",
+            tooltip::Position::Top,
+        ))
+        .id("ai-send")
+        .into()
+    };
     body = body.push(
         container(
             row![
@@ -202,16 +272,30 @@ fn composer<'a>(state: &'a State, info: &'a ConversationInfo) -> Element<'a, Mes
         .width(Fill)
         .style(theme::composer),
     );
-    let context = info
-        .project
-        .as_ref()
-        .map(|p| format!("{} · {} · {}", p.name, p.version, p.loader))
-        .unwrap_or_else(|| "独立对话 · 在左侧选择实例项目".into());
     body = body.push(
         row![
             icon(Icon::Cube, GREEN, 14.),
-            label(context, 10.).color(MUTED),
+            container(
+                pick_list(projects, info.project.clone(), |project| {
+                    Message::OpenProject(project.instance_id)
+                })
+                .placeholder("选择实例项目")
+                .width(190)
+                .text_size(11)
+                .padding([4, 8])
+            )
+            .id("composer-project-picker"),
+            label(
+                info.project.as_ref()
+                    .map(|p| format!("{} · {}", p.version, p.loader))
+                    .unwrap_or_default(),
+                10.
+            ).color(MUTED),
             Space::new().width(Fill),
+            button(label(state.tool_mode.label(), 10.).color(MUTED))
+                .padding([4, 8])
+                .style(theme::quiet)
+                .on_press_maybe((!state.busy).then_some(Message::CycleToolMode)),
             button(
                 row![
                     label(
@@ -237,12 +321,77 @@ fn composer<'a>(state: &'a State, info: &'a ConversationInfo) -> Element<'a, Mes
     if !state.notice.is_empty() && !state.busy {
         body = body.push(label(&state.notice, 11.).color(MUTED));
     }
+    if info.project.is_some() {
+        body = body.push(
+            label("将 Mod 的 .jar 文件拖入窗口，安装至当前实例", 11.).color(MUTED),
+        );
+    }
     body = body.push(
-        container(label("对话仅在本次运行保留；日志需确认发送后才会上传。", 10.).color(MUTED))
-            .width(Fill)
-            .center_x(Fill),
+        container(
+            label(
+                "对话保存在本机；写入计划须人工批准才会修改文件，日志需确认发送后上传。",
+                10.,
+            )
+            .color(MUTED),
+        )
+        .width(Fill)
+        .center_x(Fill),
     );
     body.into()
+}
+fn plan_card<'a>(plan: &'a PendingPlan, busy_plan: Option<&str>) -> Element<'a, Message> {
+    let mut body = column![
+        row![
+            bold(&plan.summary, 13.),
+            Space::new().width(Fill),
+            label(format!("实例: {}", plan.instance_id), 10.).color(MUTED),
+        ]
+        .align_y(Alignment::Center),
+        label(
+            if plan.files.is_empty() {
+                format!("计划 ID: {}", plan.plan_id)
+            } else {
+                format!("涉及文件：{}", plan.files.join("、"))
+            },
+            11.,
+        )
+        .color(MUTED),
+    ]
+    .spacing(6);
+    for warning in &plan.warnings {
+        body = body.push(label(format!("提示：{warning}"), 10.).color(MUTED));
+    }
+    let status_color = match plan.status {
+        PlanStatus::Applied => GREEN,
+        PlanStatus::Failed => iced::Color::from_rgb(0.92, 0.42, 0.42),
+        _ => MUTED,
+    };
+    body = body.push(label(&plan.status_note, 11.).color(status_color));
+    if plan.status == PlanStatus::Pending {
+        let unlocked = busy_plan.is_none();
+        body = body.push(
+            row![
+                button(label("批准并应用", 11.))
+                    .padding([6, 12])
+                    .style(theme::action)
+                    .on_press_maybe(
+                        unlocked.then_some(Message::ApprovePlan(plan.plan_id.clone()))
+                    ),
+                button(label("取消计划", 11.))
+                    .padding([6, 12])
+                    .style(theme::quiet)
+                    .on_press_maybe(
+                        unlocked.then_some(Message::CancelPlan(plan.plan_id.clone()))
+                    ),
+            ]
+            .spacing(8),
+        );
+    }
+    container(body)
+        .padding(14)
+        .width(Fill)
+        .style(theme::surface)
+        .into()
 }
 fn bubble(content: &str, user: bool) -> Element<'_, Message> {
     let text = column![

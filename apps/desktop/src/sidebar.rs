@@ -461,27 +461,53 @@ fn conversation<'a>(
     info: &'a workspace::ConversationInfo,
     scope: &'static str,
 ) -> Element<'a, Message> {
+    let is_busy = if info.id == app.workspace.current.id {
+        app.ai.busy || app.ai.loading_log || app.ai.attachments.loading()
+    } else {
+        app.workspace
+            .others
+            .iter()
+            .find(|c| c.info.id == info.id)
+            .is_some_and(|c| {
+                c.state.busy || c.state.loading_log || c.state.attachments.loading()
+            })
+    };
     crate::motion::reveal(
         (scope, info.id),
         container(
-            button(
-                row![
-                    icon(Icon::Chat, MUTED, 14.),
-                    label(info.title.chars().take(22).collect::<String>(), 11.)
-                ]
-                .spacing(9)
-                .align_y(Alignment::Center),
-            )
-            .padding([9, 8])
-            .width(Fill)
-            .style(
-                if app.page == Page::Ai && app.workspace.current.id == info.id {
-                    theme::selected
-                } else {
-                    theme::quiet
-                },
-            )
-            .on_press(dispatch(workspace::Message::OpenChat(info.id))),
+            row![
+                button(
+                    row![
+                        icon(Icon::Chat, MUTED, 14.),
+                        label(info.title.chars().take(18).collect::<String>(), 11.)
+                    ]
+                    .spacing(9)
+                    .align_y(Alignment::Center),
+                )
+                .padding([9, 8])
+                .width(Fill)
+                .style(
+                    if app.page == Page::Ai && app.workspace.current.id == info.id {
+                        theme::selected
+                    } else {
+                        theme::quiet
+                    },
+                )
+                .on_press(dispatch(workspace::Message::OpenChat(info.id))),
+                container(tooltip(
+                    button(icon(Icon::Close, MUTED, 12.))
+                        .padding([8, 6])
+                        .style(theme::quiet)
+                        .on_press_maybe(
+                            (!is_busy).then_some(dispatch(workspace::Message::DeleteChat(info.id)))
+                        ),
+                    "删除对话",
+                    tooltip::Position::Right,
+                ))
+                .id(format!("delete-conversation-{scope}-{}", info.id)),
+            ]
+            .spacing(4)
+            .align_y(Alignment::Center),
         )
         .id(format!("conversation-{scope}-{}", info.id)),
     )

@@ -133,7 +133,7 @@ impl Catalog {
                     neo_prefix(minecraft)?
                 };
                 regex::Regex::new(r"<version>\s*([^<]+?)\s*</version>")
-                    .unwrap()
+                    .map_err(|error| invalid(format!("版本匹配正则无效：{error}")))?
                     .captures_iter(&String::from_utf8_lossy(&bytes))
                     .filter_map(|c| {
                         let version = c[1].trim().to_owned();
@@ -222,7 +222,7 @@ impl Catalog {
     ) -> LauncherResult<Plan> {
         component(&minecraft)?;
         component(&version)?;
-        component(&target)?;
+        super::layout::validate_id(&target)?;
         if target == minecraft {
             return Err(invalid("新实例名称不能与基础版本相同"));
         }

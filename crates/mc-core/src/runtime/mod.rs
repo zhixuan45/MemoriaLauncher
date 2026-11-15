@@ -3,7 +3,7 @@ mod auth;
 mod install;
 mod java;
 mod launch;
-mod layout;
+pub(crate) mod layout;
 mod logs;
 pub mod diagnostics;
 pub mod diagnostic_rules;

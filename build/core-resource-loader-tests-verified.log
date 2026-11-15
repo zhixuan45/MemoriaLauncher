@@ -1,0 +1,111 @@
+   Compiling mc-core v0.1.0 (C:\Users\JuziD\proj\minecraftLauncher\crates\mc-core)
+warning: unused import: `sha2::Sha512`
+ --> crates\mc-core\src\service\packs\tests.rs:5:5
+  |
+5 | use sha2::Sha512;
+  |     ^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `Path`
+  --> crates\mc-core\src\service\packs\tests.rs:10:12
+   |
+10 |     path::{Path, PathBuf},
+   |            ^^^^
+
+warning: method `fixture_base` is never used
+  --> crates\mc-core\src\runtime\loaders\mod.rs:77:19
+   |
+75 | impl Catalog {
+   | ------------ method in this implementation
+76 |     #[cfg(test)]
+77 |     pub(crate) fn fixture_base(mut self, base: &str) -> Self {
+   |                   ^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: struct `Server` is never constructed
+  --> crates\mc-core\src\runtime\loaders\tests.rs:29:8
+   |
+29 | struct Server {
+   |        ^^^^^^
+
+warning: associated items `new`, `put`, `catalog`, and `direct` are never used
+  --> crates\mc-core\src\runtime\loaders\tests.rs:40:14
+   |
+39 | impl Server {
+   | ----------- associated items in this implementation
+40 |     async fn new() -> Self {
+   |              ^^^
+...
+72 |     fn put(&self, path: &str, body: impl Into<Vec<u8>>) {
+   |        ^^^
+...
+75 |     fn catalog(&self) -> Catalog {
+   |        ^^^^^^^
+...
+85 |     fn direct(&self, kind: Kind) -> Value {
+   |        ^^^^^^
+
+warning: function `fixture` is never used
+   --> crates\mc-core\src\runtime\loaders\tests.rs:120:4
+    |
+120 | fn fixture() -> PathBuf {
+    |    ^^^^^^^
+
+warning: function `progress` is never used
+   --> crates\mc-core\src\runtime\loaders\tests.rs:137:4
+    |
+137 | fn progress() -> crate::ProgressCallback {
+    |    ^^^^^^^^
+
+warning: struct `Server` is never constructed
+  --> crates\mc-core\src\service\packs\tests.rs:27:8
+   |
+27 | struct Server {
+   |        ^^^^^^
+
+warning: associated items `new`, `put`, `client`, `vanilla`, `loader`, and `catalog` are never used
+   --> crates\mc-core\src\service\packs\tests.rs:39:14
+    |
+ 38 | impl Server {
+    | ----------- associated items in this implementation
+ 39 |     async fn new() -> Self {
+    |              ^^^
+...
+ 80 |     fn put(&self, path: &str, bytes: impl Into<Vec<u8>>) {
+    |        ^^^
+...
+ 86 |     fn client(&self) -> DownloadClient {
+    |        ^^^^^^
+...
+ 94 |     fn vanilla(&self) {
+    |        ^^^^^^^
+...
+102 |     fn loader(&self, kind: Kind) -> (Loader, Value, String) {
+    |        ^^^^^^
+...
+150 |     fn catalog(&self) -> Catalog {
+    |        ^^^^^^^
+
+warning: function `sha1` is never used
+   --> crates\mc-core\src\service\packs\tests.rs:154:4
+    |
+154 | fn sha1(bytes: &[u8]) -> String {
+    |    ^^^^
+
+warning: function `progress` is never used
+   --> crates\mc-core\src\service\packs\tests.rs:209:4
+    |
+209 | fn progress() -> crate::ProgressCallback {
+    |    ^^^^^^^^
+
+error: linking with `link.exe` failed: exit code: 1104
+  |
+  = note: "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\VC\\Tools\\MSVC\\14.51.36231\\bin\\HostX64\\x64\\link.exe" "/NOLOGO" "C:\\Users\\JuziD\\proj\\minecraftLauncher\\target\\debug\\deps\\rustcYo1XqS\\symbols.o" "<257 object files omitted>" "C:\\Users\\JuziD\\proj\\minecraftLauncher\\target\\debug\\deps/{libtoml_edit-e5340a493283022a,libtoml_parser-dfa223ae2c84d80a,libwinnow-cde3f4bdab287145,libtoml_datetime-7221cfe9c612ab64,libimage-b07a7538f3096160,libbytemuck-3e90d9d056726f9e,libbyteorder_lite-668598759dd25141,libmoxcms-2e8af7ad361b174e,libpxfm-0264ed78649cd26f,libpng-71530549868f06ec,libfdeflate-59c122eda2bb2f46,libzune_jpeg-3374870dbed7cf84,libzune_core-f7d184d6acc54133,libzip-5099fe24bc25b088,libmc_launcher_core-c569273e68b708ab,libwhich-d20557f842f32e00,libwinver-ca748731b0abe0a9,libwindows-e50aa6cc9f16c13d,libwindows_targets-f8d087f6f0da6415,libsysinfo-a6bea528982c6740,libntapi-7b8fd83f580c07d8,libwinapi-6b8abc2c93d3ab16,liblibc-a12c8c1792aa1f0b,libwindows-84fd156bee3e97b7,libwindows_core-572694314e5e3ea1,libwindows_strings-44dcea245ce88843,libwindows_result-16d9619a9e11d7aa,libsha1-ec491c96c0e5d023,libzip-526666d812e05c27,libzopfli-829016ab1ff06f2e,libsimd_adler32-f555d4aafbba1138,libbumpalo-235f4e5e32b38657,libflate2-d73751686087e849,libzlib_rs-7cb3d4f57d9ed5ca,libindexmap-80f7460c033dbc84,libequivalent-819e878cc4e3056c,libhashbrown-f6ad043362481a48,libcrc32fast-9b86208129450519,libsha2-8ae224df578113ae,libdigest-5e00b951611f4a81,libconst_oid-f4bf2eea07371620,libcrypto_common-2af7b3d8246242d4,libblock_buffer-344e98bf4ac3890b,libhybrid_array-82ba601ec17195dc,librand-f6f81f1c58cb6417,librand_chacha-334b7b342a40b700,libppv_lite86-b1b16e45d4298f60,libzerocopy-289393bd346a6d61,librand_core-f6ac275a94ddefdc,libgetrandom-599bbc98f6699c48,libuuid-060139eb7d4acc34,librand-d3a0936e76e1d203,libchacha20-e196947d177f4e22,libcpufeatures-abcbe0425e668a87,libgetrandom-c8d77b165af6c970,librand_core-a09dc3fa5b9ff5af,libmd5-b61ed029251fb6c9,libreqwest-3b9fc4b3d9710c07,libserde_urlencoded-7d5923b3da6333d8,libryu-36d31055e8dd496f,librustls_platform_verifier-3cd1f0fdaa5c19b6,libhyper_rustls-34c07ff54db51ceb,libtokio_rustls-c349fed6b3ef995d,librustls-e1fc5b02161729b9,libsubtle-36aa775a545af48d,libwebpki-b4838b081133182c,libring-d40420cd84b26a16,libgetrandom-e906227fd47312e4,libuntrusted-886734c3df991993,librustls_pki_types-bd0744e95c4f231a,libzeroize-1011d837bc3a29e1,libtower_http-f038835cfd6aacef,libbitflags-a43b09208d5f229d,libtower-a2a08f6a5bed2b1f,libtower_layer-b3c7d207747fb5fd,libhyper_util-a911ca4d562d3503,libbase64-0c1493c90532fa22,libipnet-0dda0e0fb18e8282,libfutures_channel-10e8eeb813b8e285,libtower_service-07d2747dbba20ec1,libtracing-88e313b4d046c62c,libtracing_core-e37f3665a85c0534,libonce_cell-fd36a77660da678a,libhyper-4bf5a7ddd1e09172,libwant-a336c7635514014a,libtry_lock-ca06111c31705f02,libhttparse-3934b1481c689a1d,libatomic_waker-7b3560d00d4ed6f2,libhttp_body_util-29c494f9877627e4,libhttp_body-fad8da1b9005517b,liblog-28f92db0e61f3072,libfutures_util-cdb34c1501d40095,libfutures_io-6a65f44da8979374,libslab-73264b5c8c8499bf,libfutures_sink-1d077f13e492702b,libfutures_task-ca7f59fb56774c78,liburl-80cdf9d38e1367a5,libidna-6ade7c9eea14f71e,libidna_adapter-101dfba507b278fe,libicu_properties-2936f78d53309c71,libicu_properties_data-2d258c50032f2e8b,libicu_normalizer-9568c1d4b7e6ce8d,libicu_normalizer_data-9d5352fc388c1836,libicu_collections-b2d6e586d9792344,libutf8_iter-1d8f2455ff528ed3,libpotential_utf-c4a49c24b23f8180,libicu_provider-3d096990b88367e4,libicu_locale_core-ca7f4ac69faf0307,libtinystr-47ced73d103ecb38,liblitemap-312861f5c7bcb96d,libwriteable-934844f8b24305df,libzerovec-317b164de4e63d13,libzerotrie-46eb509ef5c978e8,libyoke-338ce88ca3e32357,libstable_deref_trait-2e8d25a7d54e180e,libzerofrom-228deab7d5f652eb,libform_urlencoded-49613a97fc194bab,libpercent_encoding-e350f14ec4226700,libhttp-7cdf48ccde47db85,libsync_wrapper-ebd1f4338af3c83a,libfutures_core-2af69a2985631efe}.rlib" "<sysroot>\\lib\\rustlib\\x86_64-pc-windows-msvc\\lib/{libtest-*,libgetopts-*,librustc_std_workspace_std-*}.rlib" "C:\\Users\\JuziD\\proj\\minecraftLauncher\\target\\debug\\deps/{libsemver-53c671642f83055f,libbase64-1f9f5300156d97b2,libsha2-f734d137c04d4bb6,libserde_json-91d77f776a5256ea,libitoa-d6391659dd20ef70,libzmij-c74556d1f6330f7d,libregex-590fb1007f1bcc41,libregex_automata-66c0aeb634201a5e,libaho_corasick-cd4e1036186e24f9,libmemchr-323b5da16e32ae70,libregex_syntax-fcedbfc0761a9888,libsha1-2c737a7954557128,libcpufeatures-8304637f10d937ba,libdigest-88cd61d9afb95458,libblock_buffer-db2a1eb8fc31f370,libcrypto_common-3d36f1bf51afa5bf,libgeneric_array-1715c41947473c24,libtypenum-e8c1955f388754a4,libtokio-20a2f51fbb373896,libsocket2-7ecec88b59c204e1,libbytes-0093e1a3fc7eeafd,libmio-054cfc27c5738357,libwindows_sys-76e29090ab25c6dd,libparking_lot-8fb395d6debd1f64,libparking_lot_core-92393127cd8f82a0,libcfg_if-16ed30e64ce9445d,libsmallvec-2505c721df7e76c9,liblock_api-c64f64ca353cf89f,libscopeguard-824898350ab2192f,libpin_project_lite-45cc2132bea4ef6d,libchrono-939066552a4fd7e0,libwindows_link-68aefdc6edfc1b3d,libnum_traits-67e1954a792dbd94,libserde-82c817234649943f,libserde_core-9a87ce9dbbac2f0f,libthiserror-db94b4ebc20ed186}.rlib" "<sysroot>\\lib\\rustlib\\x86_64-pc-windows-msvc\\lib/{libstd-*,libpanic_unwind-*,libcfg_if-*,libwindows_link-*,librustc_demangle-*,libstd_detect-*,libhashbrown-*,librustc_std_workspace_alloc-*,libunwind-*,librustc_std_workspace_core-*,liballoc-*,libcore-*,libcompiler_builtins-*}.rlib" "C:\\Users\\JuziD\\.cargo\\registry\\src\\index.crates.io-1949cf8c6b5b557f\\windows_x86_64_msvc-0.48.5\\lib\\windows.0.48.5.lib" "ntdll.lib" "advapi32.lib" "credui.lib" "kernel32.lib" "secur32.lib" "legacy_stdio_definitions.lib" "bcrypt.lib" "advapi32.lib" "kernel32.lib" "kernel32.lib" "kernel32.lib" "kernel32.lib" "ntdll.lib" "userenv.lib" "ws2_32.lib" "dbghelp.lib" "/defaultlib:msvcrt" "/NXCOMPAT" "/LIBPATH:C:\\Users\\JuziD\\proj\\minecraftLauncher\\target\\debug\\build\\ring-343576e94a1cf3a9\\out" "/LIBPATH:C:\\Users\\JuziD\\.cargo\\registry\\src\\index.crates.io-1949cf8c6b5b557f\\windows_x86_64_msvc-0.48.5\\lib" "/OUT:C:\\Users\\JuziD\\proj\\minecraftLauncher\\target\\debug\\deps\\mc_core-b17542f1853b7a96.exe" "/OPT:REF,NOICF" "/DEBUG" "/PDBALTPATH:%_PDB%" "/NATVIS:<sysroot>\\lib\\rustlib\\etc\\intrinsic.natvis" "/NATVIS:<sysroot>\\lib\\rustlib\\etc\\liballoc.natvis" "/NATVIS:<sysroot>\\lib\\rustlib\\etc\\libcore.natvis" "/NATVIS:<sysroot>\\lib\\rustlib\\etc\\libstd.natvis" "/NATVIS:C:\\Users\\JuziD\\proj\\minecraftLauncher\\target\\debug\\deps\\rustcYo1XqS\\mc_core-0.natvis" "/NATVIS:C:\\Users\\JuziD\\proj\\minecraftLauncher\\target\\debug\\deps\\rustcYo1XqS\\mc_core-1.natvis" "/NATVIS:C:\\Users\\JuziD\\proj\\minecraftLauncher\\target\\debug\\deps\\rustcYo1XqS\\mc_core-2.natvis"
+  = note: some arguments are omitted. use `--verbose` to show all linker arguments
+  = note: LINK : fatal error LNK1104: 无法打开文件“C:\Users\JuziD\proj\minecraftLauncher\target\debug\deps\mc_core-b17542f1853b7a96.exe”
+          
+
+warning: `mc-core` (lib test) generated 11 warnings
+error: could not compile `mc-core` (lib test) due to 1 previous error; 11 warnings emitted

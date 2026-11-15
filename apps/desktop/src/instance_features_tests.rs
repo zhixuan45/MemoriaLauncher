@@ -126,12 +126,22 @@ async fn open(app: &mut Launcher) {
     settle(app);
 }
 fn resource_fixture(app: &mut Launcher) {
+    use crate::{
+        download::Message as DownloadMessage,
+        resources::{Message as ResourceMessage, State},
+    };
     app.page = Page::Download;
-    let _ = app.download.update(crate::download::Message::Category(1));
+    // Start a deterministic catalogue session and bind installed targets before injecting data.
+    app.download.resources = State::default();
+    let _ = app.update(Message::Download(DownloadMessage::Category(1)));
     app.download.resources.page=Some(serde_json::from_value(serde_json::json!({"hits":[{"project_id":"main","slug":"sample","title":"示例资源","description":"测试数据","author":"fixture","downloads":0,"categories":["fabric"],"versions":["1.21.1"]}],"total_hits":1,"offset":0,"limit":20})).unwrap());
     app.download.resources.loading = false;
     app.download.resources.selected = Some("main".into());
-    app.download.resources.versions=vec![serde_json::from_value(serde_json::json!({"id":"mainV","name":"示例版本","version_number":"1.0","version_type":"release","game_versions":["1.21.1"],"loaders":["fabric"],"files":[{"filename":"sample.jar","size":2048}],"dependencies":[]})).unwrap()];
+    let versions = vec![serde_json::from_value(serde_json::json!({"id":"mainV","name":"示例版本","version_number":"1.0","version_type":"release","game_versions":["1.21.1"],"loaders":["fabric"],"files":[{"filename":"sample.jar","size":2048}],"dependencies":[]})).unwrap()];
+    // Fresh State: initial target binding and category search each invalidate compatibility once.
+    let _ = app.update(Message::Download(DownloadMessage::Resources(
+        ResourceMessage::Compatibility(2, "main".into(), Ok(versions)),
+    )));
     settle(app);
 }
 #[tokio::test]
@@ -179,6 +189,10 @@ async fn installation_button_opens_a_pinned_target_and_busy_work_blocks_launch_a
 ) {
     let (mut app, root) = fixture().await;
     app.viewport = Size::new(1024., 680.);
+    let mut other = app.instances[0].clone();
+    other.instance.id = "versions/other".into();
+    other.instance.name = "Other".into();
+    app.instances.push(other);
     resource_fixture(&mut app);
     for message in click(&mut app, "安装此资源版本") {
         let _ = app.update(message);
@@ -189,13 +203,32 @@ async fn installation_button_opens_a_pinned_target_and_busy_work_blocks_launch_a
         app.resource_install.request.as_ref().unwrap().instance,
         "versions/test"
     );
-    assert!(click(&mut app, "生成安装预览").iter().any(|m| matches!(
-        m,
-        Message::ResourceInstall(resource_install::Message::Prepare)
-    )));
+    assert!(
+        app.resource_install.busy,
+        "direct installation automatically requests a preview"
+    );
+    assert!(click(&mut app, "生成安装预览").is_empty());
     assert!(click(&mut app, "确认安装").is_empty());
-    let _ = app.update(Message::ResourceInstall(resource_install::Message::Prepare));
-    assert!(app.resource_install.busy);
+    let pinned = app.resource_install.request.clone().unwrap();
+    let other = app
+        .resource_install
+        .targets
+        .iter()
+        .find(|t| t.id == "versions/other")
+        .unwrap()
+        .clone();
+    let _ = app.update(Message::ResourceInstall(resource_install::Message::Target(
+        other,
+    )));
+    let _ = app.update(Message::SelectInstance("versions/other".into()));
+    assert_eq!(
+        app.resource_install.request.as_ref().unwrap().instance,
+        pinned.instance
+    );
+    assert_eq!(
+        app.resource_install.request.as_ref().unwrap().root,
+        pinned.root
+    );
     assert_eq!(app.update(Message::Launch).units(), 0);
     assert!(!app.launching);
     let _ = app.update(Message::GameSettings(
@@ -212,6 +245,16 @@ async fn installation_button_opens_a_pinned_target_and_busy_work_blocks_launch_a
     ));
     assert!(!app.resource_install.busy);
     assert!(app.resource_install.notice.contains("兼容性测试失败"));
+    assert!(click(&mut app, "生成安装预览").iter().any(|m| matches!(
+        m,
+        Message::ResourceInstall(resource_install::Message::Prepare)
+    )));
+    assert!(click(&mut app, "确认安装").is_empty());
+    assert_eq!(
+        app.resource_install.request.as_ref().unwrap().instance,
+        "versions/test"
+    );
+    assert_eq!(app.resource_install.request.as_ref().unwrap().root, root);
     std::fs::remove_dir_all(root).unwrap();
 }
 #[tokio::test]

@@ -237,7 +237,16 @@ pub fn restore(app: &mut Launcher) {
             .selections
             .ai(&app.environment.game_root)
             .and_then(|id| crate::workspace::project(app, id));
-        app.workspace.new_chat(&mut app.ai, project);
+        if !app.ai.has_content() && app.workspace.others.is_empty() {
+            app.workspace.new_chat(&mut app.ai, project);
+        } else if let Some(current_project) = &app.workspace.current.project {
+            if same_root(&current_project.root, &app.environment.game_root)
+                && crate::workspace::project(app, &current_project.instance_id).is_none()
+            {
+                app.workspace.current.project = project;
+                app.workspace.refresh_current_context(&mut app.ai);
+            }
+        }
     }
     if let Some(notice) = &app.selections.notice {
         app.status = format!("{}；{notice}", app.status);

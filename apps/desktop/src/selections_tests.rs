@@ -48,7 +48,8 @@ fn create_instance(root: &Path, id: &str) {
     fs::write(base.join(format!("{id}.jar")), b"fixture").unwrap();
 }
 fn installation(app: &mut Launcher) -> iced::Task<Message> {
-    let _ = app.download.update(crate::download::Message::Category(1));
+    // Bind targets before injecting details: the initial binding invalidates old version data.
+    let _ = app.update(Message::Download(crate::download::Message::Category(1)));
     app.download.resources.page=Some(serde_json::from_value(serde_json::json!({"hits":[{"project_id":"main","slug":"sample","title":"示例资源","description":"测试","author":"fixture","downloads":0,"categories":[],"versions":[]}],"total_hits":1,"offset":0,"limit":20})).unwrap());
     app.download.resources.selected = Some("main".into());
     app.download.resources.versions=vec![serde_json::from_value(serde_json::json!({"id":"mainV","name":"示例版本","version_number":"1","version_type":"release","game_versions":["1.21.1"],"loaders":[],"files":[],"dependencies":[]})).unwrap()];

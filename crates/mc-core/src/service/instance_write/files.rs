@@ -287,3 +287,10 @@ pub fn config_path(path: &str) -> Result<()> {
     }
     safe_join(Path::new("."), path).map(|_| ())
 }
+pub fn read_config_text(root: &Path, instance: &str, path: &str) -> Result<String> {
+    config_path(path)?;
+    let base = instance_dir(root, instance)?;
+    let target = safe_join(&base, path)?;
+    let bytes = read_bounded(&target, MAX_TEXT_BYTES)?;
+    String::from_utf8(bytes).map_err(|_| invalid("配置文件不是有效的 UTF-8 文本"))
+}

@@ -9,6 +9,8 @@ use mc_core::{
 
 #[path = "account_skin_ui_tests.rs"]
 mod account_skins;
+#[path = "mod_drop_tests.rs"]
+mod mod_drop;
 
 fn simulator<'a>(
     app: &'a Launcher,
@@ -714,50 +716,125 @@ async fn download_preferences_apply_to_the_client_and_controls_remain_accessible
 
 #[tokio::test]
 async fn vanilla_install_uses_current_collection_and_rescans_only_after_success() {
-    use crate::download::Message as DownloadMessage;
+    use crate::{
+        download::Message as DownloadMessage,
+        instance_wizard::{Choice, Message as WizardMessage},
+    };
     let mut app = populated().await;
     let version = app.download.versions[0].id.clone();
-    assert_eq!(
-        app.update(Message::Download(DownloadMessage::Install(version.clone())))
-            .units(),
-        1
-    );
-    assert_eq!(app.download.installing, Some(version.clone()));
+    let root = app.environment.game_root.clone();
     assert_eq!(
         app.update(Message::Download(DownloadMessage::Install(version.clone())))
             .units(),
         0
     );
+    assert_eq!(app.modal, Some(crate::app::Modal::InstanceWizard));
+    assert_eq!(app.instance_wizard.choice, Choice::Vanilla);
+    assert_eq!(app.instance_wizard.minecraft, version);
+    assert_eq!(app.instance_wizard.root, root);
+    assert!(app.download.installing.is_none());
+    assert!(!app.instance_wizard.installing);
+    assert!(!app.loading, "opening the wizard must not start a scan");
+    assert_eq!(
+        app.update(Message::InstanceWizard(WizardMessage::Confirm))
+            .units(),
+        0
+    );
+    assert!(
+        !app.instance_wizard.installing,
+        "confirmation requires a preview"
+    );
+    assert_eq!(
+        app.update(Message::InstanceWizard(WizardMessage::Preview))
+            .units(),
+        1
+    );
+    assert!(app.instance_wizard.busy);
+    let generation = app.instance_wizard.generation;
+    let _ = app.update(Message::InstanceWizard(WizardMessage::Prepared(
+        generation,
+        Err("preview failed".into()),
+    )));
+    assert!(!app.instance_wizard.busy);
+    assert!(!app.loading);
+    assert!(app.instance_wizard.notice.contains("preview failed"));
+    assert_eq!(
+        app.update(Message::InstanceWizard(WizardMessage::Preview))
+            .units(),
+        1
+    );
+    // Backend plan/Confirm is covered separately; inject the confirmed install stage here.
+    app.instance_wizard.installing = true;
+    let generation = app.instance_wizard.generation;
+    let target = app.instance_wizard.target.clone();
     let before = app.game_settings.java.clone();
     let _ = app.update(Message::GameSettings(crate::game_settings::Message::Java(
         "different-java".into(),
     )));
+    let _ = app.update(Message::GameSettings(
+        crate::game_settings::Message::Folder("other".into()),
+    ));
     assert_eq!(
         app.game_settings.java, before,
         "collection settings are locked during installation"
     );
-    let _ = app.update(Message::Download(DownloadMessage::InstallProgress(
+    assert_eq!(app.environment.game_root, root);
+    assert_eq!(app.update(Message::Launch).units(), 0);
+    assert!(!app.launching);
+    assert_eq!(
+        app.update(Message::Download(DownloadMessage::Install(version)))
+            .units(),
+        0
+    );
+    let _ = app.update(Message::InstanceWizard(WizardMessage::Target(
+        "different-target".into(),
+    )));
+    assert_eq!(app.instance_wizard.target, target);
+    assert_eq!(app.instance_wizard.root, root);
+    assert_eq!(app.instance_wizard.generation, generation);
+    assert_eq!(
+        app.update(Message::InstanceWizard(WizardMessage::Finished(
+            generation + 1,
+            Ok("versions/stale".into())
+        )))
+        .units(),
+        0
+    );
+    assert!(app.instance_wizard.installing);
+    assert!(!app.loading);
+    let _ = app.update(Message::InstanceWizard(WizardMessage::Progress(
+        generation,
         mc_core::DownloadProgress {
             completed: 2,
             total: 4,
             reused: 1,
         },
     )));
-    let _ = app.update(Message::Download(DownloadMessage::Installed(
-        version.clone(),
-        app.environment.game_root.clone(),
+    assert_eq!(app.instance_wizard.progress.as_ref().unwrap().completed, 2);
+    let _ = app.update(Message::InstanceWizard(WizardMessage::Finished(
+        generation,
         Err("hash mismatch".into()),
     )));
-    assert!(app.download.installing.is_none());
+    assert!(!app.instance_wizard.installing);
     assert!(!app.loading);
-    assert!(app.download.notice.contains("hash mismatch"));
-    let task = app.update(Message::Download(DownloadMessage::Installed(
-        version,
-        app.environment.game_root.clone(),
-        Ok(()),
+    assert!(app.instance_wizard.notice.contains("hash mismatch"));
+    assert_eq!(
+        app.update(Message::InstanceWizard(WizardMessage::Preview))
+            .units(),
+        1
+    );
+    app.instance_wizard.installing = true;
+    let generation = app.instance_wizard.generation;
+    let key = format!("versions/{target}");
+    let task = app.update(Message::InstanceWizard(WizardMessage::Finished(
+        generation,
+        Ok(key.clone()),
     )));
     assert_eq!(task.units(), 1);
     assert!(app.loading);
+    assert!(!app.instance_wizard.installing);
+    assert_eq!(app.active, key);
+    assert_eq!(app.instance_wizard.root, root);
 }
 
 #[tokio::test]
@@ -794,6 +871,9 @@ async fn chat_composer_and_clear_work_at_both_sizes_without_dashboard_cards() {
 async fn resource_search_and_result_controls_are_clickable_at_both_sizes() {
     let mut app = populated().await;
     app.page = Page::Download;
+    for instance in &mut app.instances {
+        instance.installed = true;
+    }
     for size in [Size::new(1024., 680.), Size::new(1536., 921.)] {
         app.viewport = size;
         for message in click(&mut app, "Mod") {
@@ -819,6 +899,12 @@ async fn resource_search_and_result_controls_are_clickable_at_both_sizes() {
         let _ = app.update(Message::Download(crate::download::Message::Resources(
             crate::resources::Message::Loaded(generation, Ok(page)),
         )));
+        assert!(simulator(&app).find("安装到实例").is_ok());
+        assert!(simulator(&app).find("MC 版本筛选").is_err());
+        assert_eq!(
+            app.download.resources.selected_instance().unwrap().id,
+            app.active
+        );
         assert!(click(&mut app, "搜索").iter().any(|m| matches!(
             m,
             Message::Download(crate::download::Message::Resources(
@@ -829,6 +915,9 @@ async fn resource_search_and_result_controls_are_clickable_at_both_sizes() {
             let _ = app.update(message);
         }
         assert_eq!(app.download.resources.selected.as_deref(), Some("sodium"));
+        let _ = app.update(Message::Animate(
+            app.animation_time + crate::motion::LOADING_DURATION,
+        ));
         assert!(click(&mut app, "复制项目链接").iter().any(|m| matches!(
             m,
             Message::Download(crate::download::Message::Resources(
@@ -847,8 +936,151 @@ async fn resource_search_and_result_controls_are_clickable_at_both_sizes() {
 #[path = "ui_capture_tests.rs"]
 mod captures;
 
+#[tokio::test]
+async fn download_and_wizard_tree_diff_never_panics_on_state_transitions() {
+    use crate::download::Message as DownloadMessage;
+    use crate::instance_wizard::Message as WizardMessage;
+    use iced::advanced::widget::Tree;
+
+    let mut app = populated().await;
+    let _ = app.update(Message::Navigate(Page::Download));
+    let mut tree = Tree::new(app.view().as_widget());
+    let mut sync = |app: &Launcher| {
+        let element = app.view();
+        tree.diff(element.as_widget());
+    };
+
+    sync(&app);
+    let version = app.download.versions[0].id.clone();
+    let _ = app.update(Message::Download(DownloadMessage::Select(version.clone())));
+    sync(&app);
+    let _ = app.update(Message::Download(DownloadMessage::Install(version.clone())));
+    sync(&app);
+    let _ = app.update(Message::Download(DownloadMessage::InstallProgress(
+        mc_core::DownloadProgress {
+            completed: 1,
+            total: 4,
+            reused: 0,
+        },
+    )));
+    sync(&app);
+    let _ = app.update(Message::Download(DownloadMessage::Installed(
+        version,
+        app.environment.game_root.clone(),
+        Ok(()),
+    )));
+    sync(&app);
+
+    let _ = app.update(Message::OpenInstanceWizard);
+    sync(&app);
+    let _ = app.update(Message::InstanceWizard(WizardMessage::Kind(
+        crate::instance_wizard::Choice::Vanilla,
+    )));
+    sync(&app);
+    let _ = app.update(Message::InstanceWizard(WizardMessage::Preview));
+    sync(&app);
+    let _ = app.update(Message::InstanceWizard(WizardMessage::Progress(
+        app.instance_wizard.generation,
+        mc_core::DownloadProgress {
+            completed: 1,
+            total: 4,
+            reused: 0,
+        },
+    )));
+    sync(&app);
+    let _ = app.update(Message::InstanceWizard(WizardMessage::Finished(
+        app.instance_wizard.generation,
+        Ok("versions/test".into()),
+    )));
+    sync(&app);
+}
+
+#[tokio::test]
+async fn download_empty_to_loaded_and_modal_transitions_tree_diff() {
+    use crate::download::Message as DownloadMessage;
+    use crate::resources::Message as ResourceMessage;
+    use iced::advanced::widget::Tree;
+
+    let mut app = populated().await;
+    let versions = app.download.versions.clone();
+    app.download.versions.clear();
+    app.download.selected = None;
+
+    let _ = app.update(Message::Navigate(Page::Download));
+    let mut tree = Tree::new(app.view().as_widget());
+    let mut sync = |app: &Launcher| {
+        let element = app.view();
+        tree.diff(element.as_widget());
+    };
+
+    sync(&app);
+    let gen = app.download.catalog_generation;
+    let _ = app.update(Message::Download(DownloadMessage::CatalogLoaded(
+        gen,
+        Ok(versions),
+    )));
+    sync(&app);
+    let _ = app.update(Message::Download(DownloadMessage::Search(
+        "__no_such_version__".into(),
+    )));
+    sync(&app);
+    let _ = app.update(Message::Download(DownloadMessage::Search(String::new())));
+    sync(&app);
+
+    let _ = app.update(Message::Download(DownloadMessage::Category(1)));
+    sync(&app);
+    let res_gen = app.download.resources.test_generation();
+    let _ = app.update(Message::Download(DownloadMessage::Resources(
+        ResourceMessage::Loaded(
+            res_gen,
+            Ok(mc_core::ResourcePage {
+                hits: vec![],
+                total_hits: 0,
+                offset: 0,
+                limit: 20,
+            }),
+        ),
+    )));
+    sync(&app);
+    let _ = app.update(Message::Download(DownloadMessage::Resources(
+        ResourceMessage::Loaded(
+            res_gen,
+            Ok(mc_core::ResourcePage {
+                hits: vec![mc_core::ResourceProject {
+                    project_id: "sodium".into(),
+                    slug: "sodium".into(),
+                    title: "Sodium".into(),
+                    description: "FPS".into(),
+                    author: "jellysquid3".into(),
+                    downloads: 1,
+                    categories: vec!["fabric".into()],
+                    versions: vec!["1.21.1".into()],
+                }],
+                total_hits: 1,
+                offset: 0,
+                limit: 20,
+            }),
+        ),
+    )));
+    sync(&app);
+}
+
 #[path = "workspace_ui_tests.rs"]
 mod workspace_ui;
+
+#[tokio::test]
+async fn returning_to_download_rebinds_resource_targets_after_collection_changes() {
+    let mut app = populated().await;
+    for instance in &mut app.instances {
+        instance.installed = true;
+    }
+    let _ = app.update(Message::Navigate(Page::Download));
+    assert_eq!(app.download.resources.selected_instance().unwrap().root, app.environment.game_root);
+    let _ = app.update(Message::Navigate(Page::Home));
+    app.environment.game_root = app.environment.game_root.join("other-collection");
+    let _ = app.update(Message::Navigate(Page::Download));
+    assert_eq!(app.download.resources.selected_instance().unwrap().root, app.environment.game_root);
+}
 
 #[path = "project_menu_tests.rs"]
 mod project_menu_controls;

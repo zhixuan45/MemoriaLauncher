@@ -63,7 +63,7 @@ pub fn decode(data: &str, limit: usize) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 async fn compile(
-    policy: &McpPolicy,
+    root: &Path,
     instance: &str,
     base: &Path,
     change: &Change,
@@ -121,7 +121,7 @@ async fn compile(
             Ok(result)
         }
         Change::ModList { mods: references } => {
-            mods::prepare(base, &policy.game_root, instance, references).await
+            mods::prepare(base, root, instance, references).await
         }
         Change::QuestEntry {
             chapter,
@@ -180,7 +180,13 @@ fn plan_path(id: &str) -> Result<String> {
 }
 pub async fn prepare(policy: &McpPolicy, instance: &str, change: &Change) -> Result<PlanPreview> {
     authorize(policy, instance, change.kind())?;
-    let base = files::instance_dir(&policy.game_root, instance)?;
+    prepare_in(&policy.game_root, instance, change).await
+}
+pub async fn prepare_local(root: &Path, instance: &str, change: &Change) -> Result<PlanPreview> {
+    prepare_in(root, instance, change).await
+}
+async fn prepare_in(root: &Path, instance: &str, change: &Change) -> Result<PlanPreview> {
+    let base = files::instance_dir(root, instance)?;
     let _lock = files::lock(&base)?;
     // Observe instance metadata before resolving remote files.
     let name = base
@@ -188,7 +194,7 @@ pub async fn prepare(policy: &McpPolicy, instance: &str, change: &Change) -> Res
         .and_then(|v| v.to_str())
         .ok_or_else(|| invalid("实例名称无效"))?;
     let metadata = Watch::file(&base, &format!("{name}.json"))?;
-    let mut result = compile(policy, instance, &base, change).await?;
+    let mut result = compile(root, instance, &base, change).await?;
     metadata.check(&base)?;
     result.watches.push(metadata);
     if result.files.is_empty()

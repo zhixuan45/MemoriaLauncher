@@ -278,17 +278,55 @@ async fn standalone_loader_and_pack_export_controls_are_reachable_and_blocked_du
         action(&mut app, Message::OpenInstanceWizard).await;
         assert!(simulator(&app).find("查询加载器版本").is_ok());
         assert!(simulator(&app).find("导入 .mrpack").is_ok());
-        assert_eq!(app.instance_wizard.choice, Choice::Fabric);
+        assert_eq!(app.instance_wizard.choice, Choice::Vanilla);
+        assert!(
+            click(&mut app, "查询加载器版本").is_empty(),
+            "Vanilla has no loader query"
+        );
+        assert!(
+            click(&mut app, "确认安装新实例").is_empty(),
+            "installation requires a preview"
+        );
+        let _ = app.update(Message::InstanceWizard(instance_wizard::Message::Kind(
+            Choice::Fabric,
+        )));
+        assert!(click(&mut app, "查询加载器版本")
+            .iter()
+            .any(|m| matches!(m, Message::InstanceWizard(instance_wizard::Message::Query))));
         let generation = app.instance_wizard.generation;
         let _ = app.update(Message::InstanceWizard(instance_wizard::Message::Versions(
             generation + 1,
             Ok(vec![]),
         )));
         assert!(app.instance_wizard.version.is_none());
+        let root = app.instance_wizard.root.clone();
+        let target = app.instance_wizard.target.clone();
         app.instance_wizard.installing = true;
+        app.instance_wizard.busy = true;
         assert_eq!(app.update(Message::Launch).units(), 0);
+        assert!(!app.launching);
+        let _ = app.update(Message::GameSettings(
+            crate::game_settings::Message::Folder("other".into()),
+        ));
+        let _ = app.update(Message::InstanceWizard(instance_wizard::Message::Target(
+            "other".into(),
+        )));
+        assert_eq!(app.environment.game_root, root);
+        assert_eq!(app.instance_wizard.root, root);
+        assert_eq!(app.instance_wizard.target, target);
+        assert_eq!(app.instance_wizard.generation, generation);
         assert_eq!(app.update(Message::OpenPackExport).units(), 0);
-        app.instance_wizard.installing = false;
+        let _ = app.update(Message::InstanceWizard(instance_wizard::Message::Finished(
+            generation + 1,
+            Err("stale".into()),
+        )));
+        assert!(app.instance_wizard.installing);
+        let _ = app.update(Message::InstanceWizard(instance_wizard::Message::Finished(
+            generation,
+            Err("fixture installation failed".into()),
+        )));
+        assert!(!app.instance_wizard.installing);
+        assert!(!app.instance_wizard.busy);
         action(&mut app, Message::Dismiss).await;
         action(&mut app, Message::OpenPackExport).await;
         assert!(simulator(&app).find("生成导出预览").is_ok());

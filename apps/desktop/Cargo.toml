@@ -14,7 +14,7 @@ uuid = { workspace = true }
 url = "2.5"
 base64 = "0.22"
 iced = { version = "0.14", default-features = false, features = ["wgpu", "tiny-skia", "x11", "wayland", "image-without-codecs", "svg", "tokio", "advanced-shaping", "advanced"] }
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 zip = { version = "6", default-features = false, features = ["deflate"] }
 rfd = { version = "0.14.1", default-features = false, features = ["xdg-portal", "tokio"] }
 sysinfo = { version = "0.39.6", default-features = false, features = ["system"] }

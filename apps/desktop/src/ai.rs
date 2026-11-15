@@ -1,10 +1,14 @@
-//! A single session-only conversation. Logs are sent only by explicit submission.
-use crate::api_client::ChatMessage;
+//! Streaming AI conversation with local tools, plan review, and session persistence hooks.
+use crate::{
+    ai_tools::{self, PendingPlan, PlanStatus, ToolContext, ToolMode},
+    api_client::{AgentResponse, ChatMessage, StreamEvent},
+};
 #[cfg(test)]
 use crate::api_client::Role;
-use iced::widget::scrollable;
+use iced::{futures::SinkExt, widget::scrollable};
 use iced::Task;
-use std::time::Instant;
+use std::{path::PathBuf, time::Instant};
+use tokio::sync::watch;
 
 const TRANSCRIPT: &str = "ai-transcript";
 
@@ -12,11 +16,19 @@ const TRANSCRIPT: &str = "ai-transcript";
 pub enum Message {
     Prompt(String),
     Submit,
+    Stop,
     Retry,
     Clear,
     OpenSettings,
+    OpenProject(String),
+    CycleToolMode,
     Attachments(crate::attachments::Message),
     ApiReply(Result<String, String>),
+    StreamUpdate(u64, StreamEvent),
+    StreamFinished(u64, Result<AgentResponse, String>),
+    ApprovePlan(String),
+    CancelPlan(String),
+    PlanDone(String, bool, Result<String, String>),
     AnalyzeCrash(crate::local::GameExit),
     CrashLogLoaded(Result<mc_core::InstanceLogContent, String>),
     RemoveCrashLog,
@@ -29,6 +41,7 @@ pub struct State {
     pub(crate) failed: Option<String>,
     pub notice: String,
     pub connection: crate::ai_settings::Connection,
+    pub game_root: PathBuf,
     pub project_context: Option<String>,
     pub attachments: crate::attachments::State,
     pending_files: Vec<String>,
@@ -36,6 +49,13 @@ pub struct State {
     pub loading_log: bool,
     pub crash_log: Option<mc_core::InstanceLogContent>,
     crash_context: Option<crate::local::GameExit>,
+    pub streaming_reply: String,
+    pub tool_status: Option<String>,
+    pub tool_mode: ToolMode,
+    pub pending_plans: Vec<PendingPlan>,
+    pub plan_busy: Option<String>,
+    pub request_generation: u64,
+    cancel_tx: Option<watch::Sender<bool>>,
 }
 impl State {
     pub fn has_content(&self) -> bool {
@@ -46,6 +66,24 @@ impl State {
             || self.crash_log.is_some()
             || self.failed.is_some()
             || self.attachments.has_content()
+            || !self.pending_plans.is_empty()
+    }
+    pub fn tool_context(&self) -> ToolContext {
+        let (root, instance) = if let Some(target) = &self.attachments.target {
+            (target.root.clone(), Some(target.instance_id.clone()))
+        } else {
+            (self.game_root.clone(), None)
+        };
+        let mode = if root.as_os_str().is_empty() {
+            ToolMode::Off
+        } else {
+            self.tool_mode
+        };
+        ToolContext {
+            game_root: root,
+            default_instance: instance,
+            mode,
+        }
     }
     fn request_prompt(&self) -> String {
         let mut prompt = self.prompt.trim().to_owned();
@@ -89,6 +127,17 @@ impl State {
                     .update(message, self.busy || self.loading_log)
                     .map(Message::Attachments)
             }
+            Message::CycleToolMode if !self.busy => {
+                self.tool_mode = self.tool_mode.cycle();
+            }
+            Message::CycleToolMode => {}
+            Message::Stop if self.busy => {
+                if let Some(tx) = self.cancel_tx.take() {
+                    let _ = tx.send(true);
+                }
+                self.notice = "正在停止生成…".into();
+            }
+            Message::Stop => {}
             Message::AnalyzeCrash(context) => {
                 if self.busy || self.loading_log {
                     return Task::none();
@@ -125,23 +174,104 @@ impl State {
                 self.crash_context = None;
                 self.notice = "已移除崩溃日志。".into();
             }
-            Message::RemoveCrashLog | Message::OpenSettings => {}
+            Message::RemoveCrashLog | Message::OpenSettings | Message::OpenProject(_) => {}
             Message::Clear if !self.busy && !self.loading_log && !self.attachments.loading() => {
                 self.messages.clear();
                 self.pending = None;
                 self.failed = None;
                 self.crash_log = None;
                 self.crash_context = None;
+                self.streaming_reply.clear();
+                self.tool_status = None;
+                self.pending_plans.clear();
+                self.cancel_tx = None;
+                self.request_generation = self.request_generation.wrapping_add(1);
                 self.notice = "已清空会话与日志附件。".into();
                 self.attachments.clear();
                 self.pending_files.clear();
             }
             Message::Clear => {}
+            Message::StreamUpdate(generation, event) => {
+                if !self.busy || generation != self.request_generation {
+                    return Task::none();
+                }
+                match event {
+                    StreamEvent::TextDelta(chunk) => {
+                        self.streaming_reply.push_str(&chunk);
+                    }
+                    StreamEvent::NewRound => {
+                        if !self.streaming_reply.is_empty() && !self.streaming_reply.ends_with('\n') {
+                            self.streaming_reply.push_str("\n\n");
+                        }
+                    }
+                    StreamEvent::ToolStatus(status) => {
+                        self.tool_status = status;
+                    }
+                    StreamEvent::PlanPrepared(plan) => {
+                        if !self.pending_plans.iter().any(|p| p.plan_id == plan.plan_id) {
+                            self.pending_plans.push(plan);
+                        }
+                    }
+                }
+                return scroll_bottom();
+            }
+            Message::StreamFinished(generation, result) => {
+                if generation != self.request_generation {
+                    return Task::none();
+                }
+                self.cancel_tx = None;
+                self.tool_status = None;
+                match result {
+                    Ok(response) if response.stopped => {
+                        let Some(prompt) = self.pending.take() else {
+                            self.busy = false;
+                            return Task::none();
+                        };
+                        self.busy = false;
+                        let text = if response.text.trim().is_empty() {
+                            self.streaming_reply.trim().to_owned()
+                        } else {
+                            response.text
+                        };
+                        self.streaming_reply.clear();
+                        if text.is_empty() {
+                            if self.prompt.is_empty() {
+                                self.prompt = prompt;
+                            }
+                            self.notice = "已停止生成。".into();
+                        } else {
+                            let mut visible = prompt;
+                            if !self.pending_files.is_empty() {
+                                visible.push_str(&format!(
+                                    "\n\n附件：{}",
+                                    self.pending_files.join("、")
+                                ));
+                            }
+                            self.messages.push(ChatMessage::user(visible));
+                            self.messages
+                                .push(ChatMessage::assistant(format!("{text}\n\n[已停止生成]")));
+                            self.pending_files.clear();
+                            self.attachments.after_success();
+                            self.notice = "已停止生成，已保留部分回复。".into();
+                        }
+                        return scroll_bottom();
+                    }
+                    Ok(response) => {
+                        return self.update(Message::ApiReply(Ok(response.text)), _now);
+                    }
+                    Err(error) => {
+                        return self.update(Message::ApiReply(Err(error)), _now);
+                    }
+                }
+            }
             Message::ApiReply(result) => {
                 let Some(prompt) = self.pending.take() else {
                     return Task::none();
                 };
                 self.busy = false;
+                self.cancel_tx = None;
+                self.tool_status = None;
+                self.streaming_reply.clear();
                 match result {
                     Ok(reply) => {
                         let mut visible = prompt;
@@ -166,6 +296,74 @@ impl State {
                     }
                 }
                 return scroll_bottom();
+            }
+            Message::ApprovePlan(plan_id) if self.plan_busy.is_none() => {
+                let Some(plan) = self
+                    .pending_plans
+                    .iter()
+                    .find(|p| p.plan_id == plan_id && p.status == PlanStatus::Pending)
+                    .cloned()
+                else {
+                    return Task::none();
+                };
+                self.plan_busy = Some(plan_id.clone());
+                self.notice = format!("正在应用计划 {}…", plan_id);
+                return Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || ai_tools::apply_pending_plan(&plan))
+                            .await
+                            .map_err(|e| e.to_string())?
+                    },
+                    move |res| Message::PlanDone(plan_id, true, res),
+                );
+            }
+            Message::CancelPlan(plan_id) if self.plan_busy.is_none() => {
+                let Some(plan) = self
+                    .pending_plans
+                    .iter()
+                    .find(|p| p.plan_id == plan_id && p.status == PlanStatus::Pending)
+                    .cloned()
+                else {
+                    return Task::none();
+                };
+                self.plan_busy = Some(plan_id.clone());
+                self.notice = format!("正在取消计划 {}…", plan_id);
+                return Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || ai_tools::cancel_pending_plan(&plan))
+                            .await
+                            .map_err(|e| e.to_string())?
+                    },
+                    move |res| Message::PlanDone(plan_id, false, res),
+                );
+            }
+            Message::ApprovePlan(_) | Message::CancelPlan(_) => {}
+            Message::PlanDone(plan_id, approved, result) => {
+                self.plan_busy = None;
+                if let Some(plan) = self
+                    .pending_plans
+                    .iter_mut()
+                    .find(|p| p.plan_id == plan_id)
+                {
+                    match &result {
+                        Ok(note) => {
+                            plan.status = if approved {
+                                PlanStatus::Applied
+                            } else {
+                                PlanStatus::Cancelled
+                            };
+                            plan.status_note = note.clone();
+                        }
+                        Err(err) => {
+                            plan.status = PlanStatus::Failed;
+                            plan.status_note = err.clone();
+                        }
+                    }
+                }
+                self.notice = match result {
+                    Ok(note) => note,
+                    Err(err) => format!("计划操作失败：{err}"),
+                };
             }
             Message::Prompt(value) => self.prompt = value,
             Message::Retry if !self.busy && !self.loading_log => {
@@ -206,13 +404,41 @@ impl State {
                 });
                 self.prompt.clear();
                 self.busy = true;
+                self.streaming_reply.clear();
+                self.tool_status = None;
+                self.request_generation = self.request_generation.wrapping_add(1);
+                let generation = self.request_generation;
+                let (cancel_tx, cancel_rx) = watch::channel(false);
+                self.cancel_tx = Some(cancel_tx);
                 self.notice = "正在回复…".into();
                 let connection = self.connection.clone();
-                return Task::batch([
-                    Task::perform(
-                        async move { connection.conversation(messages, attachments).await },
-                        Message::ApiReply,
+                let tool_ctx = self.tool_context();
+                let stream_task = Task::run(
+                    iced::stream::channel(
+                        128,
+                        move |mut output: iced::futures::channel::mpsc::Sender<Message>| async move {
+                            let mut forward = output.clone();
+                            let result = crate::api_client::stream_agent_conversation(
+                                connection.config.endpoint.clone(),
+                                connection.config.api_format,
+                                connection.config.model.clone(),
+                                connection.key.expose().to_owned(),
+                                messages,
+                                attachments,
+                                tool_ctx,
+                                cancel_rx,
+                                move |event| {
+                                    let _ = forward.try_send(Message::StreamUpdate(generation, event));
+                                },
+                            )
+                            .await;
+                            let _ = output.send(Message::StreamFinished(generation, result)).await;
+                        },
                     ),
+                    |message| message,
+                );
+                return Task::batch([
+                    stream_task,
                     scroll_bottom(),
                 ]);
             }
@@ -227,6 +453,46 @@ fn scroll_bottom() -> Task<Message> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stream_updates_stop_and_generation_isolation_work_correctly() {
+        let mut state = State::default();
+        let now = Instant::now();
+        state.connection.config.model = "fixture".into();
+        let _ = state.update(Message::Prompt("你好".into()), now);
+        let _ = state.update(Message::Submit, now);
+        assert!(state.busy);
+        let gen = state.request_generation;
+        let _ = state.update(
+            Message::StreamUpdate(gen, StreamEvent::TextDelta("第一段".into())),
+            now,
+        );
+        let _ = state.update(
+            Message::StreamUpdate(gen.wrapping_add(99), StreamEvent::TextDelta("过期".into())),
+            now,
+        );
+        assert_eq!(state.streaming_reply, "第一段");
+        let _ = state.update(
+            Message::StreamUpdate(gen, StreamEvent::ToolStatus(Some("正在检索".into()))),
+            now,
+        );
+        assert_eq!(state.tool_status.as_deref(), Some("正在检索"));
+        let _ = state.update(Message::Stop, now);
+        let _ = state.update(
+            Message::StreamFinished(
+                gen,
+                Ok(AgentResponse {
+                    text: "第一段".into(),
+                    stopped: true,
+                }),
+            ),
+            now,
+        );
+        assert!(!state.busy);
+        assert!(state.streaming_reply.is_empty());
+        assert_eq!(state.messages.len(), 2);
+        assert!(state.messages[1].content.contains("第一段"));
+        assert!(state.messages[1].content.contains("[已停止生成]"));
+    }
     #[test]
     fn failed_requests_restore_input_without_losing_history_or_new_draft() {
         let mut state = State::default();

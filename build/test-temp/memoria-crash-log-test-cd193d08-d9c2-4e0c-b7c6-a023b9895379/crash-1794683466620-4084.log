@@ -1,0 +1,115 @@
+timestamp_ms: 1794683466620
+thread: selections::tests::restart_restores_independent_home_and_ai_choices_and_uses_last_launch_for_mods
+location: apps\desktop\src\selections_tests.rs:123:14
+message: called `Option::unwrap()` on a `None` value
+
+backtrace:
+   0: std::backtrace_rs::backtrace::win64::trace
+             at /rustc/58cf8f9c35b355199727627d07ae34a4e2846d67/library\std\src\..\..\backtrace\src\backtrace\win64.rs:85
+   1: std::backtrace_rs::backtrace::trace_unsynchronized
+             at /rustc/58cf8f9c35b355199727627d07ae34a4e2846d67/library\std\src\..\..\backtrace\src\backtrace\mod.rs:66
+   2: std::backtrace::Backtrace::create
+             at /rustc/58cf8f9c35b355199727627d07ae34a4e2846d67/library\std\src\backtrace.rs:331
+   3: std::backtrace::Backtrace::force_capture
+             at /rustc/58cf8f9c35b355199727627d07ae34a4e2846d67/library\std\src\backtrace.rs:312
+   4: desktop::format_crash_report
+             at .\src\main.rs:122
+   5: desktop::write_crash_report
+             at .\src\main.rs:138
+   6: desktop::tests::crash_report_persists_payload_and_backtrace::closure$0
+             at .\src\main.rs:158
+   7: std::panicking::panic_with_hook
+             at /rustc/58cf8f9c35b355199727627d07ae34a4e2846d67/library\std\src\panicking.rs:823
+   8: std::panicking::panic_handler::closure$0
+             at /rustc/58cf8f9c35b355199727627d07ae34a4e2846d67/library\std\src\panicking.rs:681
+   9: std::sys::backtrace::__rust_end_short_backtrace<std::panicking::panic_handler::closure_env$0,never$>
+             at /rustc/58cf8f9c35b355199727627d07ae34a4e2846d67/library\std\src\sys\backtrace.rs:182
+  10: std::panicking::panic_handler
+             at /rustc/58cf8f9c35b355199727627d07ae34a4e2846d67/library\std\src\panicking.rs:679
+  11: core::panicking::panic_fmt
+             at /rustc/58cf8f9c35b355199727627d07ae34a4e2846d67/library\core\src\panicking.rs:80
+  12: core::panicking::panic
+             at /rustc/58cf8f9c35b355199727627d07ae34a4e2846d67/library\core\src\panicking.rs:150
+  13: core::option::unwrap_failed
+             at /rustc/58cf8f9c35b355199727627d07ae34a4e2846d67/library\core\src\option.rs:2248
+  14: enum2$<core::option::Option<ref$<mc_core::service::resource_install::Request> > >::unwrap
+             at /rustc/58cf8f9c35b355199727627d07ae34a4e2846d67/library\core\src\option.rs:1014
+  15: desktop::selections::tests::restart_restores_independent_home_and_ai_choices_and_uses_last_launch_for_mods::async_block$0
+             at .\src\selections_tests.rs:123
+  16: core::future::future::impl$1::poll<ref_mut$<dyn$<core::future::future::Future<assoc$<Output,tuple$<> > > > > >
+             at /rustc/58cf8f9c35b355199727627d07ae34a4e2846d67/library\core\src\future\future.rs:133
+  17: tokio::runtime::scheduler::current_thread::impl$9::block_on::closure$0::closure$0::closure$0<core::pin::Pin<ref_mut$<dyn$<core::future::future::Future<assoc$<Output,tuple$<> > > > > > >
+             at C:\Users\JuziD\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tokio-1.54.0\src\runtime\scheduler\current_thread\mod.rs:830
+  18: tokio::task::coop::with_budget
+             at C:\Users\JuziD\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tokio-1.54.0\src\task\coop\mod.rs:167
+  19: tokio::task::coop::budget
+             at C:\Users\JuziD\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tokio-1.54.0\src\task\coop\mod.rs:133
+  20: tokio::runtime::scheduler::current_thread::impl$9::block_on::closure$0::closure$0<core::pin::Pin<ref_mut$<dyn$<core::future::future::Future<assoc$<Output,tuple$<> > > > > > >
+             at C:\Users\JuziD\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tokio-1.54.0\src\runtime\scheduler\current_thread\mod.rs:830
+  21: tokio::runtime::scheduler::current_thread::Context::enter<enum2$<core::task::poll::Poll<tuple$<> > >,tokio::runtime::scheduler::current_thread::impl$9::block_on::closure$0::closure_env$0<core::pin::Pin<ref_mut$<dyn$<core::future::future::Future<assoc$<Outp
+             at C:\Users\JuziD\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tokio-1.54.0\src\runtime\scheduler\current_thread\mod.rs:486
+  22: tokio::runtime::scheduler::current_thread::impl$9::block_on::closure$0<core::pin::Pin<ref_mut$<dyn$<core::future::future::Future<assoc$<Output,tuple$<> > > > > > >
+             at C:\Users\JuziD\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tokio-1.54.0\src\runtime\scheduler\current_thread\mod.rs:829
+  23: tokio::runtime::scheduler::current_thread::impl$9::enter::closure$0<tokio::runtime::scheduler::current_thread::impl$9::block_on::closure_env$0<core::pin::Pin<ref_mut$<dyn$<core::future::future::Future<assoc$<Output,tuple$<> > > > > > >,enum2$<core::option:
+             at C:\Users\JuziD\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tokio-1.54.0\src\runtime\scheduler\current_thread\mod.rs:906
+  24: tokio::runtime::context::scoped::Scoped<enum2$<tokio::runtime::scheduler::Context> >::set<enum2$<tokio::runtime::scheduler::Context>,tokio::runtime::scheduler::current_thread::impl$9::enter::closure_env$0<tokio::runtime::scheduler::current_thread::impl$9::
+             at C:\Users\JuziD\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tokio-1.54.0\src\runtime\context\scoped.rs:40
+  25: tokio::runtime::context::set_scheduler::closure$0<tuple$<alloc::boxed::Box<tokio::runtime::scheduler::current_thread::Core,alloc::alloc::Global>,enum2$<core::option::Option<tuple$<> > > >,tokio::runtime::scheduler::current_thread::impl$9::enter::closure_en
+             at C:\Users\JuziD\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tokio-1.54.0\src\runtime\context.rs:186
+  26: std::thread::local::LocalKey<tokio::runtime::context::Context>::try_with<tokio::runtime::context::Context,tokio::runtime::context::set_scheduler::closure_env$0<tuple$<alloc::boxed::Box<tokio::runtime::scheduler::current_thread::Core,alloc::alloc::Global>,e
+             at /rustc/58cf8f9c35b355199727627d07ae34a4e2846d67/library\std\src\thread\local.rs:463
+  27: std::thread::local::LocalKey<tokio::runtime::context::Context>::with<tokio::runtime::context::Context,tokio::runtime::context::set_scheduler::closure_env$0<tuple$<alloc::boxed::Box<tokio::runtime::scheduler::current_thread::Core,alloc::alloc::Global>,enum2
+             at /rustc/58cf8f9c35b355199727627d07ae34a4e2846d67/library\std\src\thread\local.rs:427
+  28: tokio::runtime::context::set_scheduler<tuple$<alloc::boxed::Box<tokio::runtime::scheduler::current_thread::Core,alloc::alloc::Global>,enum2$<core::option::Option<tuple$<> > > >,tokio::runtime::scheduler::current_thread::impl$9::enter::closure_env$0<tokio::
+             at C:\Users\JuziD\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tokio-1.54.0\src\runtime\context.rs:186
+  29: tokio::runtime::scheduler::current_thread::CoreGuard::enter<tokio::runtime::scheduler::current_thread::impl$9::block_on::closure_env$0<core::pin::Pin<ref_mut$<dyn$<core::future::future::Future<assoc$<Output,tuple$<> > > > > > >,enum2$<core::option::Option<
+             at C:\Users\JuziD\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tokio-1.54.0\src\runtime\scheduler\current_thread\mod.rs:906
+  30: tokio::runtime::scheduler::current_thread::CoreGuard::block_on<core::pin::Pin<ref_mut$<dyn$<core::future::future::Future<assoc$<Output,tuple$<> > > > > > >
+             at C:\Users\JuziD\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tokio-1.54.0\src\runtime\scheduler\current_thread\mod.rs:819
+  31: tokio::runtime::scheduler::current_thread::impl$0::block_on::closure$0<core::pin::Pin<ref_mut$<dyn$<core::future::future::Future<assoc$<Output,tuple$<> > > > > > >
+             at C:\Users\JuziD\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tokio-1.54.0\src\runtime\scheduler\current_thread\mod.rs:216
+  32: tokio::runtime::context::runtime::enter_runtime<tokio::runtime::scheduler::current_thread::impl$0::block_on::closure_env$0<core::pin::Pin<ref_mut$<dyn$<core::future::future::Future<assoc$<Output,tuple$<> > > > > > >,tuple$<> >
+             at C:\Users\JuziD\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tokio-1.54.0\src\runtime\context\runtime.rs:65
+  33: tokio::runtime::scheduler::current_thread::CurrentThread::block_on<core::pin::Pin<ref_mut$<dyn$<core::future::future::Future<assoc$<Output,tuple$<> > > > > > >
+             at C:\Users\JuziD\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tokio-1.54.0\src\runtime\scheduler\current_thread\mod.rs:204
+  34: tokio::runtime::runtime::Runtime::block_on_inner<core::pin::Pin<ref_mut$<dyn$<core::future::future::Future<assoc$<Output,tuple$<> > > > > > >
+             at C:\Users\JuziD\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tokio-1.54.0\src\runtime\runtime.rs:379
+  35: tokio::runtime::runtime::Runtime::block_on<core::pin::Pin<ref_mut$<dyn$<core::future::future::Future<assoc$<Output,tuple$<> > > > > > >
+             at C:\Users\JuziD\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tokio-1.54.0\src\runtime\runtime.rs:348
+  36: desktop::selections::tests::restart_restores_independent_home_and_ai_choices_and_uses_last_launch_for_mods
+             at .\src\selections_tests.rs:138
+  37: desktop::selections::tests::restart_restores_independent_home_and_ai_choices_and_uses_last_launch_for_mods::closure$0
+             at .\src\selections_tests.rs:73
+  38: core::ops::function::FnOnce::call_once<desktop::selections::tests::restart_restores_independent_home_and_ai_choices_and_uses_last_launch_for_mods::closure_env$0,tuple$<> >
+             at /rustc/58cf8f9c35b355199727627d07ae34a4e2846d67/library\core\src\ops\function.rs:250
+  39: core::ops::function::FnOnce::call_once
+             at /rustc/58cf8f9c35b355199727627d07ae34a4e2846d67/library\core\src\ops\function.rs:250
+  40: test::__rust_begin_short_backtrace<enum2$<core::result::Result<tuple$<>,alloc::string::String> >,enum2$<core::result::Result<tuple$<>,alloc::string::String> > (*)()>
+             at /rustc/58cf8f9c35b355199727627d07ae34a4e2846d67/library\test\src\lib.rs:733
+  41: test::run_test_in_process
+             at /rustc/58cf8f9c35b355199727627d07ae34a4e2846d67/library\test\src\lib.rs:756
+  42: test::run_test::closure$0
+             at /rustc/58cf8f9c35b355199727627d07ae34a4e2846d67/library\test\src\lib.rs:677
+  43: test::run_test::closure$1
+             at /rustc/58cf8f9c35b355199727627d07ae34a4e2846d67/library\test\src\lib.rs:707
+  44: std::sys::backtrace::__rust_begin_short_backtrace<test::run_test::closure_env$1,tuple$<> >
+             at /rustc/58cf8f9c35b355199727627d07ae34a4e2846d67/library\std\src\sys\backtrace.rs:166
+  45: std::thread::lifecycle::spawn_unchecked::closure$1::closure$0
+             at /rustc/58cf8f9c35b355199727627d07ae34a4e2846d67/library\std\src\thread\lifecycle.rs:70
+  46: core::panic::unwind_safe::impl$25::call_once
+             at /rustc/58cf8f9c35b355199727627d07ae34a4e2846d67/library\core\src\panic\unwind_safe.rs:275
+  47: std::panicking::catch_unwind::do_call
+             at /rustc/58cf8f9c35b355199727627d07ae34a4e2846d67/library\std\src\panicking.rs:576
+  48: std::panicking::catch_unwind
+             at /rustc/58cf8f9c35b355199727627d07ae34a4e2846d67/library\std\src\panicking.rs:544
+  49: std::panic::catch_unwind
+             at /rustc/58cf8f9c35b355199727627d07ae34a4e2846d67/library\std\src\panic.rs:359
+  50: std::thread::lifecycle::spawn_unchecked::closure$1
+             at /rustc/58cf8f9c35b355199727627d07ae34a4e2846d67/library\std\src\thread\lifecycle.rs:68
+  51: core::ops::function::FnOnce::call_once<std::thread::lifecycle::spawn_unchecked::closure_env$1<test::run_test::closure_env$1,tuple$<> >,tuple$<> >
+             at /rustc/58cf8f9c35b355199727627d07ae34a4e2846d67/library\core\src\ops\function.rs:250
+  52: std::sys::thread::windows::impl$0::new::thread_start
+             at /rustc/58cf8f9c35b355199727627d07ae34a4e2846d67/library\std\src\sys\thread\windows.rs:58
+  53: BaseThreadInitThunk
+  54: RtlUserThreadStart
+

@@ -34,6 +34,7 @@ impl Secret {
 pub struct Config {
     pub endpoint: String,
     pub model: String,
+    pub api_format: crate::api_client::ApiFormat,
     credential_id: Option<String>,
 }
 impl Default for Config {
@@ -41,6 +42,7 @@ impl Default for Config {
         Self {
             endpoint: "https://api.openai.com/v1".into(),
             model: String::new(),
+            api_format: crate::api_client::ApiFormat::Auto,
             credential_id: None,
         }
     }
@@ -95,6 +97,8 @@ pub struct Connection {
     pub error: Option<String>,
 }
 impl Connection {
+    #[cfg(test)]
+    #[allow(dead_code)]
     pub async fn conversation(
         &self,
         messages: Vec<crate::api_client::ChatMessage>,
@@ -114,7 +118,7 @@ impl Connection {
         if let Some(error) = &self.error {
             return Err(error.clone());
         }
-        crate::api_client::completion_url(&self.config.endpoint)?;
+        crate::api_client::resolve_endpoint(&self.config.endpoint, self.config.api_format)?;
         if self.config.model.trim().is_empty() {
             return Err("请填写模型名称，并在 AI 设置中保存并应用。".into());
         }
@@ -130,8 +134,9 @@ impl Connection {
         language: String,
     ) -> Result<String, String> {
         self.validate()?;
-        crate::api_client::chat(
+        crate::api_client::chat_with_format(
             self.config.endpoint.clone(),
+            self.config.api_format,
             self.config.model.clone(),
             self.key.expose().to_owned(),
             prompt,
@@ -142,6 +147,7 @@ impl Connection {
     }
 }
 
+#[cfg(test)]
 fn read_config(path: &Path) -> Result<Connection, String> {
     let profiles = read_profiles(path)?;
     connection_from_config(profiles.providers[profiles.active].config.clone())
@@ -237,6 +243,7 @@ pub enum Message {
     RemoveProvider,
     ProviderName(String),
     Endpoint(String),
+    ApiFormat(crate::api_client::ApiFormat),
     Model(String),
     Key(Secret),
     Save,
@@ -250,6 +257,7 @@ pub struct State {
     removed_ids: Vec<String>,
     pub saved: Connection,
     pub endpoint: String,
+    pub api_format: crate::api_client::ApiFormat,
     pub model: String,
     pub key: Secret,
     pub busy: bool,
@@ -269,6 +277,7 @@ impl State {
             },
             removed_ids: vec![],
             endpoint: connection.config.endpoint.clone(),
+            api_format: connection.config.api_format,
             model: connection.config.model.clone(),
             key: connection.key.clone(),
             notice: connection
@@ -281,6 +290,9 @@ impl State {
         }
     }
     pub fn load() -> Self {
+        if cfg!(test) {
+            return Self::new(Connection::default());
+        }
         let path = crate::accounts::data_dir().join("ai.json");
         match read_profiles(&path) {
             Ok(profiles) => {
@@ -305,6 +317,7 @@ impl State {
             config: Config {
                 endpoint: self.endpoint.trim().trim_end_matches('/').into(),
                 model: self.model.trim().into(),
+                api_format: self.api_format,
                 credential_id: None,
             },
             key: self.key.expose().trim().to_owned().into(),
@@ -343,6 +356,7 @@ impl State {
                             ..Default::default()
                         });
                 self.endpoint = connection.config.endpoint;
+                self.api_format = connection.config.api_format;
                 self.model = connection.config.model;
                 self.key = connection.key;
                 self.edited();
@@ -358,6 +372,7 @@ impl State {
                 });
                 self.profiles.active = self.profiles.providers.len() - 1;
                 self.endpoint = Config::default().endpoint;
+                self.api_format = Config::default().api_format;
                 self.model.clear();
                 self.key = Secret::default();
                 self.edited();
@@ -374,6 +389,7 @@ impl State {
                         ..Default::default()
                     });
                 self.endpoint = connection.config.endpoint;
+                self.api_format = connection.config.api_format;
                 self.model = connection.config.model;
                 self.key = connection.key;
                 self.edited();
@@ -385,6 +401,10 @@ impl State {
             }
             Message::Endpoint(value) => {
                 self.endpoint = value;
+                self.edited();
+            }
+            Message::ApiFormat(value) => {
+                self.api_format = value;
                 self.edited();
             }
             Message::Model(value) => {
@@ -479,6 +499,11 @@ fn connection_view(app: &Launcher) -> Element<'_, AppMessage> {
     let enabled = !state.busy;
     let content = column![
         bold("AI 服务连接", 24.),
+        label(
+            "支持 OpenAI Responses 与 Chat Completions 兼容服务；切换或添加供应商前请先保存当前修改。",
+            12.
+        )
+        .color(MUTED),
         row(state
             .profiles
             .providers
@@ -497,8 +522,6 @@ fn connection_view(app: &Launcher) -> Element<'_, AppMessage> {
             })
             .collect::<Vec<_>>())
         .spacing(8),
-        label("切换或添加供应商前，请先保存当前地址、模型和密钥的修改。", 11.)
-            .color(MUTED),
         row![
             button(label("添加供应商", 12.))
                 .padding(8)
@@ -513,6 +536,22 @@ fn connection_view(app: &Launcher) -> Element<'_, AppMessage> {
                 ),
         ]
         .spacing(8),
+        label("接口协议", 14.),
+        row(crate::api_client::ApiFormat::ALL
+            .into_iter()
+            .map(|format| {
+                button(label(format.label(), 12.))
+                    .padding(10)
+                    .style(if state.api_format == format {
+                        theme::selected
+                    } else {
+                        theme::quiet
+                    })
+                    .on_press_maybe(enabled.then_some(dispatch(Message::ApiFormat(format))))
+                    .into()
+            })
+            .collect::<Vec<_>>())
+        .spacing(8),
         label("供应商名称", 14.),
         text_input(
             "供应商名称",
@@ -521,11 +560,6 @@ fn connection_view(app: &Launcher) -> Element<'_, AppMessage> {
         .padding(12)
         .size(14)
         .on_input_maybe(enabled.then_some(|v| dispatch(Message::ProviderName(v)))),
-        label(
-            "支持 OpenAI Responses 兼容服务，配置用于 AI 咨询与崩溃日志分析。",
-            12.
-        )
-        .color(MUTED),
         label("API 地址", 14.),
         text_input("https://api.openai.com/v1", &state.endpoint)
             .id("ai-endpoint")
@@ -533,7 +567,7 @@ fn connection_view(app: &Launcher) -> Element<'_, AppMessage> {
             .size(14)
             .on_input_maybe(enabled.then_some(|v| dispatch(Message::Endpoint(v)))),
         label(
-            "可填写服务根地址、/v1 地址或完整 /responses 地址；本机服务允许 HTTP。",
+            "可填写 /v1 根地址、/responses 或 /chat/completions 完整地址；本机服务允许 HTTP。",
             11.
         )
         .color(MUTED),
@@ -564,11 +598,11 @@ fn connection_view(app: &Launcher) -> Element<'_, AppMessage> {
         )
         .color(MUTED),
     ]
-    .spacing(12);
+    .spacing(9);
     column![
         scrollable(
             container(content)
-                .padding(22)
+                .padding(18)
                 .width(Fill)
                 .style(theme::panel)
         )

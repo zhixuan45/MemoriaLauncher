@@ -88,3 +88,34 @@ async fn late_reply_is_applied_to_its_original_conversation_and_cannot_scroll_th
     app.workspace.open(&mut app.ai, first);
     assert_eq!(app.ai.messages[1].content, "original answer");
 }
+    #[test]
+    fn workspace_document_restore_and_delete_chat_preserve_state() {
+        let mut workspace = State::default();
+        let mut ai = ai::State::default();
+        workspace.new_chat(&mut ai, Some(context("/a", "one")));
+        let first = workspace.current.id;
+        ai.messages = vec![
+            ChatMessage::user("问题1".into()),
+            ChatMessage::assistant("回答1".into()),
+        ];
+        workspace.new_chat(&mut ai, Some(context("/a", "two")));
+        let second = workspace.current.id;
+        ai.prompt = "未发送草稿".into();
+
+        let doc = workspace.to_document(&ai);
+        assert_eq!(doc.conversations.len(), 2);
+        assert_eq!(doc.current_id, Some(second));
+
+        let mut restored_ws = State::default();
+        let mut restored_ai = ai::State::default();
+        restored_ws.restore_document(&mut restored_ai, doc);
+        assert_eq!(restored_ws.current.id, second);
+        assert_eq!(restored_ai.prompt, "未发送草稿");
+        assert_eq!(restored_ws.others.len(), 1);
+        assert_eq!(restored_ws.others[0].info.id, first);
+        assert_eq!(restored_ws.others[0].state.messages.len(), 2);
+
+        assert!(restored_ws.delete_chat(&mut restored_ai, second));
+        assert_eq!(restored_ws.current.id, first);
+        assert!(restored_ws.others.is_empty());
+    }

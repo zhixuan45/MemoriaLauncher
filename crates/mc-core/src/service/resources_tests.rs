@@ -7,7 +7,11 @@ async fn fixture(body: String, status: u16) -> (ResourceCatalog, tokio::task::Jo
     let mut catalog = ResourceCatalog::new().unwrap();
     catalog.base = format!("http://{}/v2", listener.local_addr().unwrap());
     let server = tokio::spawn(async move {
-        let (mut socket, _) = listener.accept().await.unwrap();
+        let (mut socket, _) =
+            tokio::time::timeout(std::time::Duration::from_secs(5), listener.accept())
+                .await
+                .expect("catalogue did not reach the fixture within five seconds")
+                .unwrap();
         let mut header = vec![];
         while !header.windows(4).any(|part| part == b"\r\n\r\n") {
             let mut buffer = [0; 4096];
@@ -57,14 +61,16 @@ async fn all_categories_encode_facets_and_pagination_on_the_wire() {
         assert_eq!(values["query"], "光影 & shader");
         assert_eq!(values["offset"], "20");
         let facets: serde_json::Value = serde_json::from_str(&values["facets"]).unwrap();
-        assert_eq!(
-            facets,
+        let expected = if kind == ResourceKind::Modpack {
             json!([
-                [format!("project_type:{}", kind.as_str())],
+                ["project_type:modpack"],
                 ["versions:1.21.1"],
                 ["categories:fabric"]
             ])
-        );
+        } else {
+            json!([[format!("project_type:{}", kind.as_str())]])
+        };
+        assert_eq!(facets, expected);
     }
 }
 
@@ -103,6 +109,20 @@ async fn errors_and_invalid_pages_are_reported_without_fabricated_results() {
 }
 
 #[tokio::test]
+async fn invalid_game_version_filter_is_rejected_before_request() {
+    let catalog = ResourceCatalog::with_base("http://127.0.0.1:9/v2".into());
+    let invalid = ResourceQuery {
+        kind: ResourceKind::Mod,
+        query: String::new(),
+        game_version: "Euphoria Patches".into(),
+        loader: String::new(),
+        offset: 0,
+    };
+    let err = catalog.search(&invalid).await.unwrap_err();
+    assert!(err.to_string().contains("Minecraft 版本筛选格式无效"));
+}
+
+#[tokio::test]
 #[ignore = "requires live Modrinth access"]
 async fn live_resource_categories_and_versions_are_reachable() {
     let catalog = ResourceCatalog::new().unwrap();
@@ -128,4 +148,33 @@ async fn live_resource_categories_and_versions_are_reachable() {
         assert!(!versions.is_empty());
         assert!(!versions[0].files.is_empty());
     }
+}
+
+#[tokio::test]
+async fn project_icons_are_exposed_without_changing_project_literals() {
+    let body = json!({"hits":[{"project_id":"id","slug":"id","title":"Title","description":"", "author":"A","downloads":0,"categories":[],"versions":[],"icon_url":"https://cdn.modrinth.com/data/id/icon.png"}],"total_hits":1,"offset":20,"limit":20});
+    let (catalog, server) = fixture(body.to_string(), 200).await;
+    let (page, icons) = catalog
+        .search_with_icons(&query(ResourceKind::Mod))
+        .await
+        .unwrap();
+    assert_eq!(page.hits.len(), 1);
+    assert_eq!(icons["id"], "https://cdn.modrinth.com/data/id/icon.png");
+    server.await.unwrap();
+    for url in [
+        "http://cdn.modrinth.com/icon.png",
+        "https://example.com/icon.png",
+        "file:///icon.png",
+    ] {
+        assert!(catalog.icon(url).await.is_err());
+    }
+}
+#[tokio::test]
+async fn unfiltered_versions_do_not_send_game_or_loader_constraints() {
+    let (catalog, server) = fixture("[]".into(), 200).await;
+    assert!(catalog.versions("pack", "", "").await.unwrap().is_empty());
+    assert!(request_url(&server.await.unwrap())
+        .query_pairs()
+        .next()
+        .is_none());
 }

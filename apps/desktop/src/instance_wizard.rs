@@ -110,7 +110,7 @@ impl Default for State {
             minecraft: "1.21.1".into(),
             target: String::new(),
             java: "java".into(),
-            choice: Choice::Fabric,
+            choice: Choice::Vanilla,
             versions: vec![],
             version: None,
             pack: None,
@@ -124,13 +124,11 @@ impl Default for State {
 impl State {
     pub fn open(&mut self, root: PathBuf, minecraft: String, java: PathBuf) {
         *self = Self {
-            root,
             generation: self.generation + 1,
+            target: install::available_name(&root, &minecraft, &minecraft)
+                .unwrap_or_else(|_| format!("{minecraft}-1")),
+            root,
             minecraft,
-            target: format!(
-                "instance-{}",
-                &uuid::Uuid::new_v4().simple().to_string()[..8]
-            ),
             java: java.to_string_lossy().into_owned(),
             notice: "选择游戏和加载器，或导入 .mrpack；预览后确认会新建独立实例。".into(),
             ..Default::default()
@@ -204,6 +202,7 @@ impl State {
                 self.busy = false;
                 match result {
                     Ok(plan) => {
+                        self.target = plan.target().to_owned();
                         self.plan = Some(plan);
                         self.notice = "核对版本、文件和安装方式后确认。".into();
                     }
@@ -487,8 +486,8 @@ pub fn view(state: &State, blocked: bool) -> Element<'_, AppMessage> {
                 )
         ]
         .spacing(10),
-        label("新实例 ID", 12.),
-        text_input("例如 my-fabric-world", &state.target)
+        label("实例名称（同时作为安装文件夹名；重名自动添加 -n）", 12.),
+        text_input("输入自定义实例名称", &state.target)
             .on_input_maybe(enabled.then_some(|v| dispatch(Message::Target(v))))
             .padding(9)
     ]

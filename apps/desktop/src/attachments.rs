@@ -47,6 +47,17 @@ impl Attachment {
             ),
         }
     }
+    pub fn chat_completion_part(&self) -> Option<Value> {
+        match &self.content {
+            Content::Text(_) => None,
+            Content::Image { mime, bytes } => Some(
+                json!({"type":"image_url", "image_url":{"url":format!("data:{mime};base64,{}", STANDARD.encode(bytes.as_slice()))}}),
+            ),
+            Content::Pdf(bytes) => Some(
+                json!({"type":"file", "file":{"filename":self.name, "file_data":format!("data:application/pdf;base64,{}", STANDARD.encode(bytes.as_slice()))}}),
+            ),
+        }
+    }
 }
 #[derive(Debug, Clone)]
 pub struct LogTarget {

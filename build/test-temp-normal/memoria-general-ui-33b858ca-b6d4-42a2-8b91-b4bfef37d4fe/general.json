@@ -1,0 +1,12 @@
+{
+  "format": "memoria-general-settings",
+  "version": 1,
+  "general": {
+    "minimize_on_launch": true,
+    "start_minimized": false,
+    "check_updates": false,
+    "minimize_on_close": false,
+    "prerelease": false,
+    "date_format": 1
+  }
+}

@@ -4,7 +4,8 @@ use crate::models::{CHANGELOG, FEATURE_DESCRIPTIONS, FEATURE_TITLES};
 use crate::motion_renderer::Element;
 use crate::theme::{self, bold, label, GREEN, MUTED, WHITE};
 use iced::widget::{
-    button, column, container, mouse_area, row, scrollable, stack, text_input, tooltip, Space,
+    button, column, container, mouse_area, pick_list, row, scrollable, stack, text_input, tooltip,
+    Space,
 };
 use iced::{Alignment, Background, Color, ContentFit, Fill};
 
@@ -30,6 +31,36 @@ pub fn view(app: &Launcher) -> Element<'_, Message> {
             true
         ),
         outgoing.unwrap_or_else(|| Space::new().into())
+    ];
+    let page = stack![
+        page,
+        if app.mod_drop.hovered {
+            container(
+                container(
+                    column![
+                        icon(Icon::Download, GREEN, 32.),
+                        bold("松开以安装 Mod", 24.),
+                        label(
+                            app.page_instance()
+                                .map(|entry| format!("安装至 {}", entry.instance.name))
+                                .unwrap_or_default(),
+                            14.
+                        ),
+                        label("支持一次拖入多个 .jar 文件", 12.).color(MUTED),
+                    ]
+                    .spacing(14)
+                    .align_x(Alignment::Center)
+                )
+                .padding(32)
+                .max_width(600)
+                .style(theme::surface)
+            )
+            .center_x(Fill)
+            .center_y(Fill)
+            .into()
+        } else {
+            Element::from(Space::new())
+        }
     ];
     let main = column![
         workspace_toolbar(app),
@@ -97,7 +128,13 @@ fn page_view(app: &Launcher, page: Page, cards: f32) -> Element<'_, Message> {
         Page::Home => crate::home::view(app, cards),
         Page::Settings => crate::settings::view(app, cards),
         Page::Download => crate::download::view(&app.download, cards).map(Message::Download),
-        Page::Ai => crate::chat_view::view(&app.ai, &app.workspace.current, cards).map(Message::Ai),
+        Page::Ai => crate::chat_view::view(
+            &app.ai,
+            &app.workspace.current,
+            cards,
+            crate::workspace::projects(app),
+        )
+        .map(Message::Ai),
     }
 }
 
@@ -170,7 +207,27 @@ fn workspace_toolbar(app: &Launcher) -> Element<'_, Message> {
             MUTED,
             16.
         ),
-        label(title, 12.),
+        if app.page == Page::Ai {
+            container(
+                pick_list(
+                    crate::workspace::projects(app),
+                    app.workspace.current.project.clone(),
+                    |project| {
+                        Message::Workspace(crate::workspace::Message::OpenProject(
+                            project.instance_id,
+                        ))
+                    },
+                )
+                .placeholder("选择实例项目")
+                .width(200)
+                .text_size(12)
+                .padding([4, 8])
+            )
+            .id("toolbar-project-picker")
+            .into()
+        } else {
+            Element::from(label(title, 12.))
+        },
         label("/", 12.).color(MUTED),
         label(
             if app.page == Page::Ai {

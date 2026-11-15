@@ -90,6 +90,7 @@ pub enum Message {
     InstanceSettings(crate::instance_settings::Message),
     Appearance(crate::appearance::Message),
     ResourceInstall(crate::resource_install::Message),
+    ModDrop(crate::mod_drop::Message),
     OpenLoader,
     LoaderInstall(crate::loader_install::Message),
     OpenDiagnostics,
@@ -178,6 +179,7 @@ pub struct Launcher {
     pub instance_settings: crate::instance_settings::State,
     pub appearance: crate::appearance::State,
     pub resource_install: crate::resource_install::State,
+    pub mod_drop: crate::mod_drop::State,
     pub loader_install: crate::loader_install::State,
     pub diagnostics: crate::diagnostics::State,
     pub change_plans: crate::change_plans::State,
@@ -210,6 +212,11 @@ impl Launcher {
         let mcp_settings = crate::mcp_settings::State::load(&environment.game_root);
         let mut ai = crate::ai::State::default();
         ai.connection = ai_settings.saved.clone();
+        ai.game_root = environment.game_root.clone();
+        let mut workspace = crate::workspace::State::default();
+        if let Ok(Some(document)) = crate::chat_store::load_default() {
+            workspace.restore_document(&mut ai, document);
+        }
         let now = Instant::now();
         let mut page_motion = Tween::new(0.0, now);
         page_motion.to(1.0, motion::PAGE_DURATION, now);
@@ -244,7 +251,7 @@ impl Launcher {
             settings: crate::settings::State::load(),
             download,
             ai,
-            workspace: crate::workspace::State::default(),
+            workspace,
             project_menu: crate::project_menu::State::load(),
             selections: crate::selections::State::load(),
             ai_settings,
@@ -252,6 +259,7 @@ impl Launcher {
             instance_settings: Default::default(),
             appearance: crate::appearance::State::load(),
             resource_install: Default::default(),
+            mod_drop: Default::default(),
             loader_install: Default::default(),
             diagnostics: Default::default(),
             change_plans: Default::default(),
@@ -263,7 +271,7 @@ impl Launcher {
         (state, task)
     }
 
-    fn load(&self) -> Task<Message> {
+    pub fn load(&self) -> Task<Message> {
         Task::perform(
             crate::local::scan(self.environment.game_root.clone()),
             Message::Loaded,
@@ -296,12 +304,27 @@ impl Launcher {
         self.appearance.saved.scale as f32 / 100.
     }
     pub fn instance_writing(&self) -> bool {
-        self.instance_settings.busy
+        self.mod_drop.writing()
+            || self.instance_settings.busy
             || self.resource_install.busy
             || (self.loader_install.installing
                 || self.instance_wizard.installing
                 || self.pack_export.busy)
             || self.change_plans.busy
+    }
+
+    fn sync_resource_targets(&mut self) -> Task<Message> {
+        let targets = self.instances.iter().filter(|i| i.installed)
+            .map(|i| crate::resources::InstanceChoice {
+                id: i.instance.id.clone(),
+                name: i.instance.name.clone(),
+                root: self.environment.game_root.clone(),
+                game_version: i.instance.mc_version.clone(),
+                loader: i.loader.to_ascii_lowercase(),
+            }).collect();
+        self.download.resources.set_instances(targets, Some(&self.active))
+            .map(crate::download::Message::Resources)
+            .map(Message::Download)
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
@@ -316,6 +339,12 @@ impl Launcher {
 
     fn update_action(&mut self, message: Message) -> Task<Message> {
         match message {
+            Message::ModDrop(message) => return crate::mod_drop::update(self, message),
+            Message::Event(Event::Window(
+                event @ (window::Event::FileHovered(_)
+                | window::Event::FileDropped(_)
+                | window::Event::FilesHoveredLeft),
+            )) => return crate::mod_drop::event(self, event),
             Message::OpenInstanceWizard => return crate::instance_wizard::open_app(self),
             Message::InstanceWizard(message) => {
                 return crate::instance_wizard::update_app(self, message)
@@ -469,7 +498,7 @@ impl Launcher {
                 if self.verification.enabled() {
                     return verification::after_load(self);
                 }
-                return self.settings.startup();
+                return Task::batch([self.sync_resource_targets(), self.settings.startup()]);
             }
             Message::Navigate(page) => {
                 if self.page != page {
@@ -486,7 +515,10 @@ impl Launcher {
                 self.drag = None;
                 self.edit_layout = false;
                 if page == Page::Download {
-                    return self.download.ensure_loaded().map(Message::Download);
+                    return Task::batch([
+                        self.sync_resource_targets(),
+                        self.download.ensure_loaded().map(Message::Download),
+                    ]);
                 }
                 if page == Page::Settings && self.settings.game_settings_visible() {
                     return self
@@ -691,6 +723,10 @@ impl Launcher {
                         self.selections.restore_pending = true;
                     }
                     self.environment = config;
+                    self.ai.game_root = self.environment.game_root.clone();
+                    for conv in &mut self.workspace.others {
+                        conv.state.game_root = self.environment.game_root.clone();
+                    }
                     self.loading = true;
                     return Task::batch([task, self.load()]);
                 }
@@ -798,6 +834,7 @@ impl Launcher {
             Message::Event(Event::Window(window::Event::Unfocused)) => {
                 self.drag = None;
                 self.project_menu.menu = None;
+                self.mod_drop.hovered = false;
             }
             Message::Event(Event::Window(window::Event::Resized(size))) => self.viewport = size,
             Message::Event(Event::Window(window::Event::CloseRequested)) => {
@@ -827,6 +864,7 @@ impl Launcher {
             }
             Message::Quit => {
                 crate::selections::remember(self);
+                crate::workspace::persist(self);
                 return iced::exit();
             }
             Message::Profile => {
@@ -868,6 +906,35 @@ impl Launcher {
                 return task;
             }
             Message::Download(message) => {
+                let targets_task = self.sync_resource_targets();
+                if let crate::download::Message::Resources(crate::resources::Message::InstallTo(request)) = &message
+                {
+                    if self.instance_writing()
+                        || self.launching
+                        || self.loading
+                        || self.environment_saving
+                        || self.download.installing.is_some()
+                    {
+                        self.status = "请等待当前实例操作完成。".into();
+                        return targets_task;
+                    }
+                    let valid = self.download.resources
+                        .install_request(&request.project, Some(&request.version))
+                        .is_some_and(|r| r.instance == request.instance && r.root == request.root && r.kind == request.kind);
+                    if !valid {
+                        return targets_task;
+                    }
+                    self.resource_install.open(
+                        request.root.clone(), &self.instances, &request.instance,
+                        request.kind, request.project.clone(), request.version.clone(), request.project.clone(),
+                    );
+                    self.open_modal(Modal::ResourceInstall);
+                    let task = self.resource_install.update(
+                        crate::resource_install::Message::Prepare,
+                        self.download.client.clone(), false,
+                    ).map(Message::ResourceInstall);
+                    return Task::batch([targets_task, task]);
+                }
                 if matches!(&message, crate::download::Message::NewInstance) {
                     return self.update(Message::OpenInstanceWizard);
                 }
@@ -939,25 +1006,18 @@ impl Launcher {
                         self.download.notice = "请先从当前版本清单选择要安装的版本。".into();
                         return Task::none();
                     }
-                    let client = match &self.download.client {
-                        Ok(client) => client.clone(),
-                        Err(error) => {
-                            self.download.notice = error.clone();
-                            return Task::none();
-                        }
-                    };
                     let id = id.clone();
-                    let _ = self.download.update(message);
-                    return crate::download::install(
-                        client,
+                    self.instance_wizard.open(
                         self.environment.game_root.clone(),
                         id,
-                    )
-                    .map(Message::Download);
+                        self.environment.java.clone(),
+                    );
+                    self.open_modal(Modal::InstanceWizard);
+                    return Task::none();
                 }
                 let refresh = matches!(&message, crate::download::Message::Installed(_, root, Ok(()))
                     if crate::local::same_root(root, &self.environment.game_root));
-                let task = self.download.update(message).map(Message::Download);
+                let task = Task::batch([targets_task, self.download.update(message).map(Message::Download)]);
                 if refresh && !self.loading {
                     self.loading = true;
                     return Task::batch([task, self.load()]);
@@ -1078,6 +1138,9 @@ fn window_event(event: Event, _: event::Status, _: window::Id) -> Option<Message
         event,
         Event::Window(
             window::Event::Resized(_) | window::Event::Unfocused | window::Event::CloseRequested
+                | window::Event::FileHovered(_)
+                | window::Event::FileDropped(_)
+                | window::Event::FilesHoveredLeft
         ) | Event::Keyboard(iced::keyboard::Event::KeyPressed {
             key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
             ..
@@ -1106,6 +1169,13 @@ mod tests {
         assert!(layout_event(release, event::Status::Captured, id).is_some());
         let redraw = Event::Window(window::Event::RedrawRequested(std::time::Instant::now()));
         assert!(window_event(redraw, event::Status::Ignored, id).is_none());
+        for native in [
+            window::Event::FileHovered("sample.jar".into()),
+            window::Event::FileDropped("sample.jar".into()),
+            window::Event::FilesHoveredLeft,
+        ] {
+            assert!(window_event(Event::Window(native), event::Status::Captured, id).is_some());
+        }
     }
 
     #[test]

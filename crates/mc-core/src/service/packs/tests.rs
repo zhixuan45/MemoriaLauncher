@@ -11,6 +11,19 @@ use std::{
     sync::{Arc, Mutex},
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+#[test]
+fn custom_instance_names_get_an_available_numeric_suffix() {
+    let root = std::env::temp_dir().join(format!("memoria-names-{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(root.join("versions/我的实例")).unwrap();
+    fs::create_dir_all(root.join("versions/我的实例-1")).unwrap();
+    fs::create_dir_all(root.join("versions/我的实例-3")).unwrap();
+    assert_eq!(install::available_name(&root, "我的实例", "1.21.1").unwrap(), "我的实例-2");
+    assert_eq!(install::available_name(&root, "1.21.1", "1.21.1").unwrap(), "1.21.1-1");
+    assert_eq!(install::available_name(&root, "新 实例", "1.21.1").unwrap(), "新 实例");
+    assert!(install::available_name(&root, "../escape", "1.21.1").is_err());
+    fs::remove_dir_all(root).unwrap();
+}
 struct Server {
     base: String,
     routes: Arc<Mutex<HashMap<String, Vec<u8>>>>,
@@ -410,11 +423,8 @@ async fn install_hash_errors_existing_targets_and_shared_conflicts_never_replace
         b"user bytes"
     );
     fs::create_dir_all(fixture.root.join("versions/new")).unwrap();
-    assert!(
-        install::preview_with(request, server.client(), server.catalog())
-            .await
-            .is_err()
-    );
+    let renamed = install::preview_with(request, server.client(), server.catalog()).await.unwrap();
+    assert_eq!(renamed.target(), "new-1");
 }
 fn local_fixture() -> (Fixture, String) {
     let fixture = Fixture::new();

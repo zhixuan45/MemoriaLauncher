@@ -7,6 +7,25 @@ use std::{
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+#[tokio::test]
+async fn official_neoforge_profile_accepts_launch_version_and_rejects_mismatch() {
+    let mut profile: Value = serde_json::from_str(include_str!("fixtures/neoforge-21.1.172.json")).unwrap();
+    let plan = Plan {
+        root: PathBuf::new(), minecraft: "1.21.1".into(), base: "versions/1.21.1".into(),
+        kind: Kind::NeoForge, version: "21.1.172".into(), target: "测试 NeoForge".into(),
+        files: vec![], required_java: Some(21), installer: None, profile: None, snapshot: None,
+    };
+    profiles::validate(&profile, &plan).unwrap();
+    let client = DownloadClient::new(Default::default()).unwrap();
+    assert!(!profiles::libraries(&client, &profile, false).await.unwrap().is_empty());
+    profile["arguments"]["game"][1] = "21.1.999".into();
+    assert!(profiles::validate(&profile, &plan).is_err());
+    profile["arguments"]["game"] = json!(["--fml.neoForgeVersion=21.1.172"]);
+    profiles::validate(&profile, &plan).unwrap();
+    profile["arguments"]["game"] = json!(["--fml.neoForgeVersion"]);
+    assert!(profiles::validate(&profile, &plan).is_err());
+}
+
 struct Server {
     base: String,
     routes: Arc<Mutex<HashMap<String, Vec<u8>>>>,

@@ -20,14 +20,10 @@ pub async fn install(
     if !java.executable.is_absolute() && java.executable.components().count() > 1 {
         java.executable = std::path::absolute(&java.executable)?;
     }
-    if plan
-        .required_java
-        .is_some_and(|required| java.major_version != required)
-    {
+    if let Some(required) = plan.required_java.filter(|&required| java.major_version != required) {
         return Err(LauncherError::JavaUnavailable(format!(
             "此实例要求 Java {}，当前为 {}",
-            plan.required_java.unwrap(),
-            java.major_version
+            required, java.major_version
         )));
     }
     let operation = format!(".memoria/loader-installs/{}", uuid::Uuid::new_v4());
@@ -56,7 +52,10 @@ async fn install_staged(
     work: &Path,
     progress: ProgressCallback,
 ) -> LauncherResult<String> {
-    let base_id = plan.base.split_once('/').unwrap().1;
+    let (_, base_id) = plan
+        .base
+        .split_once('/')
+        .ok_or_else(|| invalid("基础实例标识无效"))?;
     let base_stage =
         files::safe_join(work, &format!("versions/{}", plan.minecraft)).map_err(invalid)?;
     fs::create_dir_all(&base_stage)?;
@@ -87,7 +86,9 @@ async fn install_staged(
             )
             .await?;
         java_installer::run(&java.executable, &work.join("installer.jar"), work).await?;
-        let id = profile["id"].as_str().unwrap();
+        let id = profile["id"]
+            .as_str()
+            .ok_or_else(|| invalid("加载器版本配置缺少 id"))?;
         let output =
             files::safe_join(work, &format!("versions/{id}/{id}.json")).map_err(invalid)?;
         let bytes = files::read_bounded(&output, 4 * 1024 * 1024).map_err(invalid)?;
@@ -110,7 +111,8 @@ async fn install_staged(
             }
             total_bytes += bytes.len();
             let path = files::safe_join(work, &file.path).map_err(invalid)?;
-            fs::create_dir_all(path.parent().unwrap())?;
+            let parent = path.parent().ok_or_else(|| invalid("目标库路径无效"))?;
+            fs::create_dir_all(parent)?;
             fs::write(path, bytes)?;
             progress(crate::DownloadProgress {
                 completed: index + 1,
@@ -143,8 +145,11 @@ async fn install_staged(
         );
         manifest.push((file.path, format!("{:x}", Sha256::digest(bytes))));
     }
+    let stage_dir = work
+        .parent()
+        .ok_or_else(|| invalid("安装器工作目录无效"))?;
     fs::write(
-        work.parent().unwrap().join("manifest.json"),
+        stage_dir.join("manifest.json"),
         serde_json::to_vec_pretty(&manifest)?,
     )?;
     if Some(base_snapshot(layout, &plan.base)?) != plan.snapshot {
@@ -172,14 +177,23 @@ async fn install_staged(
     }
     let destination =
         files::safe_join(&plan.root, &format!("versions/{}", plan.target)).map_err(invalid)?;
-    fs::create_dir_all(destination.parent().unwrap())?;
+    let destination_parent = destination
+        .parent()
+        .ok_or_else(|| invalid("目标实例路径无效"))?;
+    fs::create_dir_all(destination_parent)?;
     fs::create_dir(&destination)?; // atomic reservation, never reuse another instance directory
     let result = (|| {
-        let mut profile = profiles::normalized(&profile, plan);
+        let mut profile = profiles::normalized(&profile, plan)?;
         // Replace installer placeholders (empty hashes / size 0) with the actual verified artifacts.
         // Direct metadata profiles also retain their pinned sidecar hashes for future launch checks.
-        for library in profile["libraries"].as_array_mut().unwrap() {
-            let maven = super::super::metadata::maven_path(library["name"].as_str().unwrap())?;
+        let libraries = profile["libraries"]
+            .as_array_mut()
+            .ok_or_else(|| invalid("加载器版本配置缺少 libraries 列表"))?;
+        for library in libraries {
+            let name = library["name"]
+                .as_str()
+                .ok_or_else(|| invalid("加载器库条目缺少 name"))?;
+            let maven = super::super::metadata::maven_path(name)?;
             let path = library["downloads"]["artifact"]["path"]
                 .as_str()
                 .unwrap_or(&maven)
