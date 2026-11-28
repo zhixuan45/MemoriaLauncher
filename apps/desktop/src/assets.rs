@@ -7,7 +7,6 @@ pub struct Assets {
     pub anvil: image::Handle,
     pub modpack: image::Handle,
     pub sodium: image::Handle,
-    pub banners: [image::Handle; 4],
 }
 
 pub static ART: LazyLock<Assets> = LazyLock::new(|| Assets {
@@ -15,12 +14,6 @@ pub static ART: LazyLock<Assets> = LazyLock::new(|| Assets {
     anvil: image::Handle::from_bytes(include_bytes!("../ui/assets/icon_anvil.png").as_slice()),
     modpack: image::Handle::from_bytes(include_bytes!("../ui/assets/icon_modpack.png").as_slice()),
     sodium: image::Handle::from_bytes(include_bytes!("../ui/assets/icon_sodium.png").as_slice()),
-    banners: [
-        image::Handle::from_bytes(include_bytes!("../ui/assets/banner_update.png").as_slice()),
-        image::Handle::from_bytes(include_bytes!("../ui/assets/banner_rpg.png").as_slice()),
-        image::Handle::from_bytes(include_bytes!("../ui/assets/banner_cherry.png").as_slice()),
-        image::Handle::from_bytes(include_bytes!("../ui/assets/banner_update.png").as_slice()),
-    ],
 });
 
 pub fn picture(handle: &image::Handle, size: f32) -> iced::widget::Image<image::Handle> {
@@ -46,7 +39,6 @@ pub enum Icon {
     Cube,
     Folder,
     Gamepad,
-    Left,
     Right,
     Pause,
     Minimize,
@@ -60,6 +52,7 @@ pub enum Icon {
     List,
     Eye,
     EyeOff,
+    Wrench,
 }
 
 // Stable handles avoid rebuilding and hashing SVG XML on every view update.
@@ -111,7 +104,6 @@ fn make_icon(kind: Icon, rgba: [u8; 4]) -> svg::Handle {
         Icon::Gamepad => {
             "M7 6h10c4 0 6 14 3 14l-5-5H9l-5 5C1 20 3 6 7 6ZM6 10h6m-3-3v6m7-3h.1m3 3h.1"
         }
-        Icon::Left => "m15 5-7 7 7 7",
         Icon::Right => "m9 5 7 7-7 7",
         Icon::Pause => "M8 5v14m8-14v14",
         Icon::Minimize => "M5 12h14",
@@ -125,6 +117,7 @@ fn make_icon(kind: Icon, rgba: [u8; 4]) -> svg::Handle {
         Icon::List => "M3 5h.01M3 12h.01M3 19h.01M8 5h13M8 12h13M8 19h13",
         Icon::Eye => "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Zm13 0a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z",
         Icon::EyeOff => "M3 3l18 18M10.5 5.1A11 11 0 0 1 12 5c6.5 0 10 7 10 7a15 15 0 0 1-3.1 3.8M6.1 6.1A15 15 0 0 0 2 12s3.5 7 10 7a10 10 0 0 0 4.2-.9M9.9 9.9a3 3 0 0 0 4.2 4.2",
+        Icon::Wrench => "M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76Z",
     };
     let color = format!("rgb({},{},{})", rgba[0], rgba[1], rgba[2]);
     let fill = if matches!(kind, Icon::Play | Icon::Spark) {

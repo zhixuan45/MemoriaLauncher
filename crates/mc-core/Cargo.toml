@@ -23,5 +23,6 @@ base64 = "0.22"
 toml_edit = { version = "0.25", default-features = false, features = ["parse"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 zip = { version = "6", default-features = false, features = ["deflate"] }
+flate2 = "1"
 url = "2.5"
 mc-launcher-core = { path = "../vendor/mc-launcher-core" }

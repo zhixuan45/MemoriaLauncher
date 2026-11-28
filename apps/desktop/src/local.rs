@@ -308,19 +308,43 @@ pub fn launch(
     provider: crate::accounts::Provider,
 ) -> iced::Task<crate::app::Message> {
     use crate::app::Message;
+    use crate::launch_progress::LaunchUpdate;
     use iced::futures::SinkExt;
     let game_root = environment.game_root.clone();
     iced::Task::run(
         iced::stream::channel(
-            2,
+            32,
             move |mut output: iced::futures::channel::mpsc::Sender<Message>| async move {
-                let result = async {
+                let (progress_tx, mut progress_rx) =
+                    tokio::sync::mpsc::unbounded_channel::<LaunchUpdate>();
+                let mut forward_output = output.clone();
+                let forwarder = tokio::spawn(async move {
+                    while let Some(update) = progress_rx.recv().await {
+                        if forward_output
+                            .send(Message::LaunchProgress(update))
+                            .await
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                });
+                let result = {
+                    let key = key.clone();
+                    async move {
+                    let _ = progress_tx.send(LaunchUpdate::ReadingConfig);
                     let config = mc_core::service::desktop_instances::load_settings(&environment.game_root, &key)
                         .map_err(mc_core::LauncherError::InvalidMetadata)?;
                     let layout = GameLayout::new(&environment.game_root)?;
                     let required = LocalClientService::new(layout.clone()).required_java_major(key.clone()).await?;
+                    let _ = progress_tx.send(LaunchUpdate::CheckingJava {
+                        required_major: required,
+                    });
                     let java = crate::java_environment::select_for_launch(required, config.java.clone(), &environment)
                         .await.map_err(mc_core::LauncherError::JavaUnavailable)?;
+                    let _ = progress_tx.send(LaunchUpdate::ResolvingMemory {
+                        java_major: java.major_version,
+                    });
                     let memory =
                         tokio::task::spawn_blocking(crate::runtime_memory::MemorySnapshot::read)
                             .await
@@ -338,21 +362,43 @@ pub fn launch(
                     config.apply(&mut options).map_err(mc_core::LauncherError::InvalidMetadata)?;
                     options.java = java.executable.clone();
                     let launcher = GameLauncher::new(layout, Arc::new(provider));
+                    let _ = progress_tx.send(LaunchUpdate::RepairingLogging);
                     launcher.repair_logging(&key, &mc_core::DownloadClient::new(downloads)?).await?;
-                    let plan = launcher.prepare(&key, &account.id, options).await?;
+                    let core_tx = progress_tx.clone();
+                    let core_progress: mc_core::LaunchProgressCallback = Arc::new(move |stage| {
+                        let _ = core_tx.send(LaunchUpdate::Core(stage));
+                    });
+                    let plan = launcher
+                        .prepare_with_progress(&key, &account.id, options, Some(core_progress.clone()))
+                        .await?;
                     let data_root = crate::accounts::data_dir();
                     let warning = std::sync::Arc::new(std::sync::Mutex::new(None));
                     let output_warning = warning.clone();
-                    let process = plan.spawn_with_preparation(move |directory| {
-                        let message = crate::offline_skin_pack::prepare(directory, &account, &data_root, &mc_version)
-                            .map_err(mc_core::LauncherError::InvalidMetadata)?;
-                        *output_warning.lock().map_err(|e| mc_core::LauncherError::Internal(e.to_string()))? = message;
-                        Ok(())
-                    }).await?;
+                    let process = plan
+                        .spawn_with_preparation_and_progress(
+                            move |directory| {
+                                let message = crate::offline_skin_pack::prepare(
+                                    directory,
+                                    &account,
+                                    &data_root,
+                                    &mc_version,
+                                )
+                                .map_err(mc_core::LauncherError::InvalidMetadata)?;
+                                *output_warning
+                                    .lock()
+                                    .map_err(|e| mc_core::LauncherError::Internal(e.to_string()))? =
+                                    message;
+                                Ok(())
+                            },
+                            Some(core_progress),
+                        )
+                        .await?;
                     let warning = warning.lock().map_err(|e| mc_core::LauncherError::Internal(e.to_string()))?.take();
                     Ok::<_, mc_core::LauncherError>((process, java, warning))
                 }
+                }
                 .await;
+                let _ = forwarder.await;
                 match result {
                     Ok((process, java, warning)) => {
                         let description = format!(

@@ -4,6 +4,7 @@ pub mod error;
 pub mod model;
 pub mod runtime;
 pub mod service;
+pub mod world;
 
 pub use error::{LauncherError, LauncherResult};
 pub use model::{

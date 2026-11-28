@@ -437,3 +437,101 @@ async fn api_format_tool_mode_and_plan_approval_controls_work_end_to_end() {
     assert_eq!(std::fs::read_to_string(&cfg_path).unwrap(), r#"{"enabled":true}"#);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[tokio::test]
+async fn launch_buttons_show_staged_progress_panel_and_recover_after_exit() {
+    use crate::launch_progress::LaunchUpdate;
+    use mc_core::{AuthAccount, AuthStage, LaunchStage};
+
+    for size in [Size::new(1024., 680.), Size::new(1536., 921.)] {
+        let mut app = populated().await;
+        app.viewport = size;
+        app.accounts.busy = false;
+        app.accounts.provider = Ok(crate::accounts::Provider::new(
+            mc_core::MicrosoftAuthConfig::new(
+                "12345678-1234-4234-8234-123456789abc",
+                "http://localhost:53682/oauth/callback",
+            )
+            .unwrap(),
+            std::sync::Arc::new(crate::credentials::SystemCredentialStore),
+        ));
+        app.accounts.index = crate::accounts::AccountIndex {
+            accounts: vec![AuthAccount {
+                id: "msa-player".into(),
+                username: "OfficialPlayer".into(),
+                uuid: "12345678-1234-4234-8234-123456789abc".into(),
+            }],
+            active: Some("msa-player".into()),
+        };
+        app.instances.iter_mut().for_each(|i| i.installed = true);
+        let _ = app.update(Message::Animate(
+            app.animation_time + crate::motion::PAGE_DURATION,
+        ));
+
+        assert!(simulator(&app).find("启动实例").is_ok());
+        assert!(simulator(&app).find("开始游戏").is_ok());
+        assert!(simulator(&app)
+            .find(iced_test::selector::id("launch-progress-panel"))
+            .is_err());
+
+        // 模拟点击“启动实例”后触发启动流程（这里通过消息直接推进进度状态，避免依赖真实 Java/OAuth）
+        let _ = app.update(Message::Launch);
+        assert!(app.launching);
+        assert!(app.launch_progress.is_some());
+        assert!(simulator(&app)
+            .find(iced_test::selector::id("toolbar-launch-progress"))
+            .is_ok());
+        assert!(simulator(&app)
+            .find(iced_test::selector::id("launch-progress-panel"))
+            .is_ok());
+        assert!(simulator(&app).find("启动实例").is_err());
+
+        for update in [
+            LaunchUpdate::CheckingJava {
+                required_major: Some(21),
+            },
+            LaunchUpdate::Core(LaunchStage::Authenticating(
+                AuthStage::RefreshingMicrosoftToken,
+            )),
+            LaunchUpdate::Core(LaunchStage::Authenticating(
+                AuthStage::CheckingEntitlements,
+            )),
+        ] {
+            let _ = app.update(Message::LaunchProgress(update));
+        }
+
+        let progress = app.launch_progress.as_ref().unwrap();
+        assert_eq!(progress.stage_title, "联网验证正版");
+        assert!(progress.percent() >= 50);
+        assert!(simulator(&app).find("联网验证正版").is_ok());
+        assert!(simulator(&app).find("正在联网核验正版游戏拥有权…").is_ok());
+
+        let _ = app.update(Message::LaunchProgress(LaunchUpdate::Core(
+            LaunchStage::VerifyingAssets {
+                checked: 10,
+                total: 20,
+            },
+        )));
+        assert!(simulator(&app).find("校验资源").is_ok());
+
+        let _ = app.update(Message::GameStarted("游戏已启动".into()));
+        assert_eq!(app.launch_progress.as_ref().unwrap().percent(), 100);
+        assert!(simulator(&app).find("100%").is_ok());
+
+        // 游戏运行期间点击按钮不再触发新的启动请求
+        let mut ui = simulator(&app);
+        let _ = ui.click(iced_test::selector::id("hero-launch-button"));
+        assert!(!ui
+            .into_messages()
+            .any(|m| matches!(m, Message::Launch | Message::LaunchInstance(..))));
+
+        let _ = app.update(Message::GameFinished(Ok(finished_game(true))));
+        assert!(!app.launching);
+        assert!(app.launch_progress.is_none());
+        assert!(simulator(&app).find("启动实例").is_ok());
+        assert!(simulator(&app).find("开始游戏").is_ok());
+        assert!(simulator(&app)
+            .find(iced_test::selector::id("launch-progress-panel"))
+            .is_err());
+    }
+}

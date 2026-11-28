@@ -1,6 +1,7 @@
-# Memoria Launcher 自动化单文件打包脚本
+﻿# Memoria Launcher 自动化单文件打包脚本
 param(
-    [string]$TargetDir = "$HOME\.cargo-targets\mc-launcher"
+    [string]$TargetDir = "$HOME\.cargo-targets\mc-launcher",
+    [switch]$Dist
 )
 
 $ErrorActionPreference = "Stop"
@@ -29,8 +30,22 @@ if (-not $env:CARGO_TARGET_DIR) {
 }
 Write-Host "构建输出目录: $env:CARGO_TARGET_DIR" -ForegroundColor DarkGray
 
-Write-Host "==> 开始编译 Release 启动器与内置 MCP 服务..." -ForegroundColor Cyan
-& cargo build --release --locked -p desktop -p mc-mcp
+# 自动启用工具链自带的 rust-lld 链接器以显著缩短 Windows MSVC 链接时间
+if (-not $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER -and -not $env:RUSTFLAGS) {
+    $RustSysroot = (& rustc --print sysroot 2>$null)
+    if ($LASTEXITCODE -eq 0 -and $RustSysroot) {
+        $RustLld = Join-Path $RustSysroot.Trim() "lib\rustlib\x86_64-pc-windows-msvc\bin\rust-lld.exe"
+        if (Test-Path $RustLld) {
+            $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER = $RustLld
+            $env:RUSTFLAGS = "-C linker-flavor=lld-link"
+            Write-Host "链接器: rust-lld" -ForegroundColor DarkGray
+        }
+    }
+}
+
+$ProfileName = if ($Dist) { "dist" } else { "release" }
+Write-Host "==> 开始编译 $ProfileName 启动器与内置 MCP 服务..." -ForegroundColor Cyan
+& cargo build --profile $ProfileName --locked -p desktop -p mc-mcp
 if ($LASTEXITCODE -ne 0) {
     Write-Error "编译失败，退出码: $LASTEXITCODE"
     exit $LASTEXITCODE
@@ -42,11 +57,11 @@ if (!(Test-Path $DistDir)) {
     New-Item -ItemType Directory -Path $DistDir | Out-Null
 }
 
-$SourceExe = Join-Path $env:CARGO_TARGET_DIR "release\desktop.exe"
+$SourceExe = Join-Path $env:CARGO_TARGET_DIR "$ProfileName\desktop.exe"
 $DestExe = Join-Path $DistDir "MemoriaLauncher.exe"
 
 Copy-Item -Path $SourceExe -Destination $DestExe -Force
-$McpSourceExe = Join-Path $env:CARGO_TARGET_DIR "release\mc-mcp.exe"
+$McpSourceExe = Join-Path $env:CARGO_TARGET_DIR "$ProfileName\mc-mcp.exe"
 $McpDestExe = Join-Path $DistDir "mc-mcp.exe"
 Copy-Item -Path $McpSourceExe -Destination $McpDestExe -Force
 Copy-Item -LiteralPath (Join-Path $ScriptDir "THIRD_PARTY_NOTICES.md") -Destination (Join-Path $DistDir "THIRD_PARTY_NOTICES.md") -Force

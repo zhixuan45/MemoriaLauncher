@@ -41,82 +41,66 @@ pub fn view(app: &Launcher, cards: f32) -> Element<'_, Message> {
     .spacing(8)
     .align_y(Alignment::Center);
     let hero: Element<'_, Message> = if let Some(instance) = app.current() {
-        container(
-            column![
-                label("继续你的世界", 11.).color(MUTED),
-                row![
-                    picture(crate::sidebar::art(instance), 55.),
-                    column![
-                        bold(&instance.instance.name, 24.),
-                        label(
-                            format!(
-                                "Minecraft {} · {} · {}",
-                                instance.instance.mc_version, instance.loader, instance.java
-                            ),
-                            12.
-                        )
-                        .color(MUTED)
-                    ]
-                    .spacing(8)
-                    .width(Fill),
-                ]
-                .spacing(18)
-                .align_y(Alignment::Center),
-                row![
-                    button(
-                        row![
-                            icon(Icon::Play, iced::Color::BLACK, 15.),
-                            bold(
-                                if app.launching {
-                                    "游戏运行中…"
-                                } else {
-                                    "开始游戏"
-                                },
-                                13.
-                            )
-                        ]
-                        .spacing(8)
-                    )
-                    .padding([12, 22])
-                    .style(theme::action)
-                    .on_press_maybe(
-                        crate::sidebar::can_launch(app, instance).then_some(Message::Launch)
-                    ),
-                    button(label("打开项目", 12.))
-                        .padding(12)
-                        .style(theme::quiet)
-                        .on_press(Message::Workspace(workspace::Message::OpenProject(
-                            instance.instance.id.clone()
-                        ))),
-                    button(label("编辑实例", 12.))
-                        .padding(12)
-                        .style(theme::quiet)
-                        .on_press(Message::EditInstance),
-                    Space::new().width(Fill),
-                    column![
-                        instance_stat("游戏时长", instance.play_time.clone()),
-                        instance_stat(
-                            "最近打开时间",
-                            instance
-                                .instance
-                                .last_played_at
-                                .map(|t| t.format(app.settings.saved.date_pattern()).to_string())
-                                .unwrap_or_else(|| "未记录".into())
+        let mut hero_col = column![
+            label("继续你的世界", 11.).color(MUTED),
+            row![
+                picture(crate::sidebar::art(instance), 55.),
+                column![
+                    bold(&instance.instance.name, 24.),
+                    label(
+                        format!(
+                            "Minecraft {} · {} · {}",
+                            instance.instance.mc_version, instance.loader, instance.java
                         ),
-                        instance_stat("模组数量", instance.mods.clone()),
-                    ]
-                    .spacing(8)
-                    .width(210),
+                        12.
+                    )
+                    .color(MUTED)
                 ]
-                .spacing(9)
-                .align_y(Alignment::Center),
+                .spacing(8)
+                .width(Fill),
             ]
-            .spacing(20),
-        )
-        .padding(24)
-        .width(Fill)
-        .style(theme::panel)
-        .into()
+            .spacing(18)
+            .align_y(Alignment::Center),
+            row![
+                crate::launch_progress::hero_button(app, instance),
+                button(label("打开项目", 12.))
+                    .padding(12)
+                    .style(theme::quiet)
+                    .on_press(Message::Workspace(workspace::Message::OpenProject(
+                        instance.instance.id.clone()
+                    ))),
+                button(label("编辑实例", 12.))
+                    .padding(12)
+                    .style(theme::quiet)
+                    .on_press(Message::EditInstance),
+                Space::new().width(Fill),
+                column![
+                    instance_stat("游戏时长", instance.play_time.clone()),
+                    instance_stat(
+                        "最近打开时间",
+                        instance
+                            .instance
+                            .last_played_at
+                            .map(|t| t.format(app.settings.saved.date_pattern()).to_string())
+                            .unwrap_or_else(|| "未记录".into())
+                    ),
+                    instance_stat("模组数量", instance.mods.clone()),
+                ]
+                .spacing(8)
+                .width(210),
+            ]
+            .spacing(9)
+            .align_y(Alignment::Center),
+        ]
+        .spacing(20);
+        if let Some(progress) = &app.launch_progress {
+            hero_col = hero_col.push(crate::launch_progress::detail_panel(progress));
+        }
+        container(hero_col)
+            .padding(24)
+            .width(Fill)
+            .style(theme::panel)
+            .into()
     } else {
         container(
             column![
@@ -177,41 +161,52 @@ pub fn view(app: &Launcher, cards: f32) -> Element<'_, Message> {
     .align_y(Alignment::Center)]
     .spacing(8);
     for instance in &app.instances {
+        let mut item = column![row![
+            picture(crate::sidebar::art(instance), 30.),
+            column![
+                bold(&instance.instance.name, 13.),
+                label(
+                    format!("{} · {}", instance.instance.mc_version, instance.loader),
+                    10.
+                )
+                .color(MUTED),
+            ]
+            .spacing(5)
+            .width(Fill),
+            button(label("对话", 11.))
+                .padding(9)
+                .style(theme::quiet)
+                .on_press(Message::Workspace(workspace::Message::OpenProject(
+                    instance.instance.id.clone()
+                ))),
+            button(icon(Icon::Play, GREEN, 14.))
+                .padding(10)
+                .style(theme::quiet)
+                .on_press_maybe(crate::sidebar::can_launch(app, instance).then_some(
+                    Message::LaunchInstance(
+                        app.environment.game_root.clone(),
+                        instance.instance.id.clone()
+                    )
+                )),
+        ]
+        .spacing(12)
+        .align_y(Alignment::Center)]
+        .spacing(8);
+        if let Some(progress) = app
+            .launch_progress
+            .as_ref()
+            .filter(|p| p.instance_id == instance.instance.id)
+        {
+            item = item.push(
+                progress_bar(0.0..=100., progress.percent_f32())
+                    .girth(3)
+                    .style(theme::launch_progress_bar),
+            );
+        }
         projects = projects.push(
-            container(
-                row![
-                    picture(crate::sidebar::art(instance), 30.),
-                    column![
-                        bold(&instance.instance.name, 13.),
-                        label(
-                            format!("{} · {}", instance.instance.mc_version, instance.loader),
-                            10.
-                        )
-                        .color(MUTED),
-                    ]
-                    .spacing(5)
-                    .width(Fill),
-                    button(label("对话", 11.))
-                        .padding(9)
-                        .style(theme::quiet)
-                        .on_press(Message::Workspace(workspace::Message::OpenProject(
-                            instance.instance.id.clone()
-                        ))),
-                    button(icon(Icon::Play, GREEN, 14.))
-                        .padding(10)
-                        .style(theme::quiet)
-                        .on_press_maybe(crate::sidebar::can_launch(app, instance).then_some(
-                            Message::LaunchInstance(
-                                app.environment.game_root.clone(),
-                                instance.instance.id.clone()
-                            )
-                        )),
-                ]
-                .spacing(12)
-                .align_y(Alignment::Center),
-            )
-            .padding(10)
-            .style(theme::surface),
+            container(item)
+                .padding(10)
+                .style(theme::surface),
         );
     }
     let mut recent = column![bold("最近对话", 16.)].spacing(12);

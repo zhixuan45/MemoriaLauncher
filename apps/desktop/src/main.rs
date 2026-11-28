@@ -21,16 +21,17 @@ mod attachments_view;
 mod chat_tests;
 mod chat_store;
 mod chat_view;
+mod chunk_map;
 mod credentials;
 mod dashboard;
 mod download;
 mod download_settings;
 mod game_settings;
 mod general;
-mod home;
 #[cfg(test)]
 mod interaction_tests;
 mod java_environment;
+mod launch_progress;
 mod local;
 mod loader_install;
 mod diagnostics;
@@ -49,6 +50,9 @@ mod instance_wizard;
 mod pack_export;
 mod shell;
 mod sidebar;
+mod tools;
+#[cfg(test)]
+mod tools_tests;
 mod project_menu;
 mod project_preferences;
 mod theme;

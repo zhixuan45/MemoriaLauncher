@@ -27,13 +27,28 @@ tracing-subscriber = "0.3"
 mc-core = { path = "crates/mc-core" }
 
 # MSVC can fail with D8050 when cc-rs emits /Z7 for ring's native code.
-# Keep debug information for our Rust code while disabling it for ring only.
+# Keep line-table debug info for workspace crates while disabling debug info
+# and enabling optimization for third-party dependencies in dev builds.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = 0
+
 [profile.dev.package.ring]
 debug = 0
 
-# 单文件发布优化配置
+# 默认发布配置（并行代码生成 + 关闭跨 crate LTO，兼顾产物大小、运行性能与打包速度）
 [profile.release]
+opt-level = 2
+lto = false
+codegen-units = 16
+strip = true
+
+# 极限优化发布配置（适合 CI 或正式发版时使用 --profile dist）
+[profile.dist]
+inherits = "release"
 opt-level = 3
 lto = "thin"
 codegen-units = 1
-strip = true

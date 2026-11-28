@@ -2,10 +2,7 @@
 use crate::app::{Launcher, Message, Page};
 use iced::{Settings, Size};
 use iced_test::Simulator;
-use mc_core::{
-    CatalogProvider, InMemoryTaskService, InstanceService, MockCatalogProvider,
-    MockInstanceService, TaskService,
-};
+use mc_core::{CatalogProvider, InstanceService, MockCatalogProvider, MockInstanceService};
 
 #[path = "account_skin_ui_tests.rs"]
 mod account_skins;
@@ -56,15 +53,6 @@ async fn populated() -> Launcher {
     // MockInstanceService uses a HashMap; keep fixture hit-testing and captures deterministic.
     app.instances
         .sort_by(|a, b| a.instance.id.cmp(&b.instance.id));
-    app.tasks = InMemoryTaskService::new()
-        .with_sample_data()
-        .await
-        .list_tasks()
-        .await
-        .unwrap()
-        .into_iter()
-        .map(Into::into)
-        .collect();
     app.active = "inst-fabric-121".into();
     let versions = MockCatalogProvider::new()
         .list_game_versions()

@@ -7,7 +7,9 @@ use crate::{
     workspace,
 };
 use iced::{
-    widget::{button, column, container, row, scrollable, text_input, tooltip, Space},
+    widget::{
+        button, column, container, progress_bar, row, scrollable, text_input, tooltip, Space,
+    },
     Alignment, Fill,
 };
 
@@ -192,6 +194,20 @@ pub fn view(app: &Launcher) -> Element<'_, Message> {
         .width(Fill)
         .style(theme::quiet)
         .on_press(dispatch(workspace::Message::OpenProject(id.clone())));
+        let active_launch = app
+            .launch_progress
+            .as_ref()
+            .filter(|p| p.instance_id == *id);
+        let launch_tip = if let Some(progress) = active_launch {
+            format!(
+                "{} · {}（{}%）",
+                instance.instance.name,
+                progress.stage_title,
+                progress.percent()
+            )
+        } else {
+            format!("启动 {}", instance.instance.name)
+        };
         let launch = container(tooltip(
             button(icon(
                 Icon::Play,
@@ -208,7 +224,7 @@ pub fn view(app: &Launcher) -> Element<'_, Message> {
                 app.environment.game_root.clone(),
                 id.clone(),
             ))),
-            label(format!("启动 {}", instance.instance.name), 12.),
+            label(launch_tip, 12.),
             tooltip::Position::Right,
         ))
         .id(format!("project-launch-{id}"));
@@ -239,9 +255,24 @@ pub fn view(app: &Launcher) -> Element<'_, Message> {
         ]
         .spacing(1)
         .align_y(Alignment::Center);
+        let project_card: Element<'_, Message> = if let Some(progress) = active_launch {
+            column![
+                entry,
+                container(
+                    progress_bar(0.0..=100., progress.percent_f32())
+                        .girth(2)
+                        .style(theme::launch_progress_bar),
+                )
+                .padding([0, 6]),
+            ]
+            .spacing(2)
+            .into()
+        } else {
+            entry.into()
+        };
         list = list.push(crate::motion::reveal(
             ("project", id),
-            container(entry)
+            container(project_card)
                 .padding([0, 3])
                 .width(Fill)
                 .style(move |palette: &iced::Theme| {
@@ -390,6 +421,12 @@ pub fn view(app: &Launcher) -> Element<'_, Message> {
             "游戏下载",
             app.page == Page::Download,
             Message::Navigate(Page::Download)
+        ),
+        nav(
+            Icon::Wrench,
+            "小工具",
+            app.page == Page::Tools,
+            Message::Navigate(Page::Tools)
         ),
         nav(
             Icon::Settings,

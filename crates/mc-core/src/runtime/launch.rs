@@ -2,7 +2,8 @@ use super::{
     metadata::{self, Argument, ArgumentValue, Artifact, ResolvedVersion},
     natives::NativeArchive,
     rules::{allowed, Platform},
-    AuthProvider, AuthSession, GameLayout, GameProcess, JavaRuntime,
+    AuthProgressCallback, AuthProvider, AuthSession, AuthStage, GameLayout, GameProcess,
+    JavaRuntime,
 };
 use crate::{LauncherError, LauncherResult};
 use serde::{Deserialize, Serialize};
@@ -48,11 +49,32 @@ pub struct LaunchCheck {
     pub native_archives: usize,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LaunchStage {
+    Authenticating(AuthStage),
+    InspectingJava,
+    VerifyingLibraries { checked: usize, total: usize },
+    VerifyingAssets { checked: usize, total: usize },
+    BuildingArguments,
+    PreparingEnvironment,
+    ExtractingNatives { total: usize },
+    SpawningProcess,
+}
+
+pub type LaunchProgressCallback = Arc<dyn Fn(LaunchStage) + Send + Sync>;
+
+pub(crate) fn report_launch_stage(on_progress: Option<&LaunchProgressCallback>, stage: LaunchStage) {
+    if let Some(callback) = on_progress {
+        callback(stage);
+    }
+}
+
 pub struct LaunchPlan {
     pub(crate) executable: PathBuf,
     pub(crate) arguments: Vec<String>,
     pub(crate) game_directory: PathBuf,
     pub(crate) natives_directory: PathBuf,
+    pub(crate) natives_fingerprint: String,
     pub(crate) log_path: PathBuf,
     pub(crate) natives: Vec<NativeArchive>,
     pub(crate) secrets: Vec<String>,
@@ -78,7 +100,7 @@ impl LaunchPlan {
     }
 
     pub async fn spawn(self) -> LauncherResult<GameProcess> {
-        super::process::spawn(self, |_| Ok(())).await
+        self.spawn_with_preparation_and_progress(|_| Ok(()), None).await
     }
 
     /// Run a small instance preparation step while holding the game instance lock.
@@ -86,7 +108,19 @@ impl LaunchPlan {
     where
         F: FnOnce(&Path) -> LauncherResult<()> + Send + 'static,
     {
-        super::process::spawn(self, prepare).await
+        self.spawn_with_preparation_and_progress(prepare, None).await
+    }
+
+    /// Run instance preparation and report launch runtime stages.
+    pub async fn spawn_with_preparation_and_progress<F>(
+        self,
+        prepare: F,
+        on_progress: Option<LaunchProgressCallback>,
+    ) -> LauncherResult<GameProcess>
+    where
+        F: FnOnce(&Path) -> LauncherResult<()> + Send + 'static,
+    {
+        super::process::spawn_with_progress(self, prepare, on_progress).await
     }
 }
 
@@ -145,14 +179,36 @@ impl GameLauncher {
         account_id: &str,
         options: LaunchOptions,
     ) -> LauncherResult<LaunchPlan> {
-        let session = self.auth.minecraft_session(account_id).await?;
+        self.prepare_with_progress(key, account_id, options, None).await
+    }
+
+    /// 只生成计划并通过回调报告认证、Java 与文件校验阶段。
+    pub async fn prepare_with_progress(
+        &self,
+        key: &str,
+        account_id: &str,
+        options: LaunchOptions,
+        on_progress: Option<LaunchProgressCallback>,
+    ) -> LauncherResult<LaunchPlan> {
+        let auth_progress: Option<AuthProgressCallback> = on_progress.clone().map(|cb| {
+            Arc::new(move |stage: AuthStage| {
+                cb(LaunchStage::Authenticating(stage));
+            }) as AuthProgressCallback
+        });
+        let session = self
+            .auth
+            .minecraft_session_with_progress(account_id, auth_progress)
+            .await?;
         session.validate()?;
+        report_launch_stage(on_progress.as_ref(), LaunchStage::InspectingJava);
         let java = inspect_java(&options).await?;
         let layout = self.layout.clone();
         let key = key.to_string();
-        tokio::task::spawn_blocking(move || build_plan(&layout, &key, &java, &session, &options))
-            .await
-            .map_err(|e| LauncherError::Internal(e.to_string()))?
+        tokio::task::spawn_blocking(move || {
+            build_plan_with_progress(&layout, &key, &java, &session, &options, on_progress.as_ref())
+        })
+        .await
+        .map_err(|e| LauncherError::Internal(e.to_string()))?
     }
 
     /// Repair only the declared logging resource; game and mod files are never guessed.
@@ -268,10 +324,21 @@ fn collect_files(
     platform: &Platform,
     hashes: bool,
 ) -> LauncherResult<Files> {
+    collect_files_with_progress(layout, version, platform, hashes, None)
+}
+
+fn collect_files_with_progress(
+    layout: &GameLayout,
+    version: &ResolvedVersion,
+    platform: &Platform,
+    hashes: bool,
+    on_progress: Option<&LaunchProgressCallback>,
+) -> LauncherResult<Files> {
     let mut missing = Vec::new();
     let mut classpath = Vec::new();
     let mut natives = Vec::new();
     let libraries = layout.libraries()?;
+    let mut library_checks = Vec::new();
     for library in &version.metadata.libraries {
         if !allowed(&library.rules, platform, &HashMap::new())? {
             continue;
@@ -284,7 +351,7 @@ fn collect_files(
                 .map(Ok)
                 .unwrap_or_else(|| metadata::maven_path(&library.name))?;
             let path = super::layout::checked_join(&libraries, Path::new(&path))?;
-            verify(&path, artifact, hashes, &mut missing)?;
+            library_checks.push((path.clone(), artifact));
             classpath.push(path);
         }
         if let Some(classifier) = library.natives.get(platform.os) {
@@ -303,7 +370,7 @@ fn collect_files(
                 .as_ref()
                 .ok_or_else(|| LauncherError::InvalidMetadata("native 缺少 path".into()))?;
             let path = super::layout::checked_join(&libraries, Path::new(relative))?;
-            verify(&path, Some(native), hashes, &mut missing)?;
+            library_checks.push((path.clone(), Some(native)));
             natives.push(NativeArchive {
                 path,
                 exclude: library
@@ -314,13 +381,6 @@ fn collect_files(
             });
         }
     }
-    verify(
-        &version.jar_path,
-        version.metadata.downloads.get("client"),
-        hashes,
-        &mut missing,
-    )?;
-    classpath.push(version.jar_path.clone());
     let index_name = version
         .metadata
         .asset_index
@@ -335,7 +395,56 @@ fn collect_files(
         sha1: a.sha1.clone(),
         size: a.size,
     });
+    // Libraries + client JAR + asset index JSON
+    let lib_total = library_checks.len() + 2;
+    let lib_step = (lib_total / 20).max(1);
+    let mut lib_checked = 0usize;
+    report_launch_stage(
+        on_progress,
+        LaunchStage::VerifyingLibraries {
+            checked: 0,
+            total: lib_total,
+        },
+    );
+    for (path, artifact) in library_checks {
+        verify(&path, artifact, hashes, &mut missing)?;
+        lib_checked += 1;
+        if lib_checked % lib_step == 0 || lib_checked == lib_total {
+            report_launch_stage(
+                on_progress,
+                LaunchStage::VerifyingLibraries {
+                    checked: lib_checked,
+                    total: lib_total,
+                },
+            );
+        }
+    }
+    verify(
+        &version.jar_path,
+        version.metadata.downloads.get("client"),
+        hashes,
+        &mut missing,
+    )?;
+    classpath.push(version.jar_path.clone());
+    lib_checked += 1;
+    if lib_checked % lib_step == 0 || lib_checked == lib_total {
+        report_launch_stage(
+            on_progress,
+            LaunchStage::VerifyingLibraries {
+                checked: lib_checked,
+                total: lib_total,
+            },
+        );
+    }
     verify(&index_path, descriptor.as_ref(), hashes, &mut missing)?;
+    lib_checked += 1;
+    report_launch_stage(
+        on_progress,
+        LaunchStage::VerifyingLibraries {
+            checked: lib_checked,
+            total: lib_total,
+        },
+    );
     if index_path.is_file() {
         #[derive(Deserialize)]
         struct Index {
@@ -363,6 +472,16 @@ fn collect_files(
                 "旧版 virtual/map_to_resources 资产布局尚未接入".into(),
             ));
         }
+        let asset_total = index.objects.len();
+        let asset_step = (asset_total / 40).max(1);
+        report_launch_stage(
+            on_progress,
+            LaunchStage::VerifyingAssets {
+                checked: 0,
+                total: asset_total,
+            },
+        );
+        let mut asset_checked = 0usize;
         for object in index.objects.values() {
             if object.hash.len() != 40 || !object.hash.bytes().all(|b| b.is_ascii_hexdigit()) {
                 return Err(LauncherError::InvalidMetadata("非法资源 SHA-1".into()));
@@ -382,6 +501,16 @@ fn collect_files(
                 hashes,
                 &mut missing,
             )?;
+            asset_checked += 1;
+            if asset_checked % asset_step == 0 || asset_checked == asset_total {
+                report_launch_stage(
+                    on_progress,
+                    LaunchStage::VerifyingAssets {
+                        checked: asset_checked,
+                        total: asset_total,
+                    },
+                );
+            }
         }
     }
     if let Some(logging) = version.metadata.logging.get("client") {
@@ -451,12 +580,13 @@ fn verify(
     Ok(())
 }
 
-fn build_plan(
+fn build_plan_with_progress(
     layout: &GameLayout,
     key: &str,
     java: &JavaRuntime,
     session: &AuthSession,
     options: &LaunchOptions,
+    on_progress: Option<&LaunchProgressCallback>,
 ) -> LauncherResult<LaunchPlan> {
     // Java libraries may reject Windows extended-length paths produced by canonicalize.
     // Only use the conventional spelling when it resolves to the same existing root.
@@ -465,10 +595,14 @@ fn build_plan(
     let version = metadata::resolve(layout, key)?;
     check_java(java, &version)?;
     let platform = platform_for(java);
-    let files = collect_files(layout, &version, &platform, options.verify_hashes)?;
+    let files =
+        collect_files_with_progress(layout, &version, &platform, options.verify_hashes, on_progress)?;
+    report_launch_stage(on_progress, LaunchStage::BuildingArguments);
     let game_directory = layout.version_dir(key)?;
+    let natives_fingerprint = super::natives::fingerprint(&files.natives)?;
+    let natives_short = super::natives::short_hash(&natives_fingerprint);
+    let natives_directory = layout.path(format!("{key}/.launcher/natives/{natives_short}"))?;
     let run = uuid::Uuid::new_v4().simple().to_string();
-    let natives_directory = layout.path(format!("{key}/.launcher/natives/{run}"))?;
     let log_path = layout.path(format!("{key}/.launcher/logs/{run}.log"))?;
     let mut arguments = vec![
         format!("-Xms{}M", options.min_memory_mb),
@@ -516,6 +650,7 @@ fn build_plan(
         arguments,
         game_directory,
         natives_directory,
+        natives_fingerprint,
         log_path,
         natives: files.natives,
         secrets: if session.is_offline {
@@ -865,4 +1000,152 @@ pub(crate) fn tokenize_legacy(input: &str) -> LauncherResult<Vec<String>> {
         args.push(token);
     }
     Ok(args)
+}
+
+#[cfg(test)]
+mod progress_tests {
+    use super::*;
+    use async_trait::async_trait;
+    use std::sync::Mutex;
+
+    struct FixtureAuthProvider;
+
+    #[async_trait]
+    impl AuthProvider for FixtureAuthProvider {
+        async fn minecraft_session(&self, account_id: &str) -> LauncherResult<AuthSession> {
+            self.minecraft_session_with_progress(account_id, None).await
+        }
+
+        async fn minecraft_session_with_progress(
+            &self,
+            _account_id: &str,
+            on_progress: Option<AuthProgressCallback>,
+        ) -> LauncherResult<AuthSession> {
+            if let Some(cb) = on_progress {
+                cb(AuthStage::LoadingCredential);
+                cb(AuthStage::RefreshingMicrosoftToken);
+                cb(AuthStage::AuthenticatingXboxLive);
+                cb(AuthStage::AuthenticatingXsts);
+                cb(AuthStage::AuthenticatingMinecraft);
+                cb(AuthStage::CheckingEntitlements);
+                cb(AuthStage::FetchingProfile);
+            }
+            Ok(AuthSession::offline("Tester"))
+        }
+    }
+
+    #[tokio::test]
+    async fn prepare_and_spawn_report_launch_stages_in_order() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/launch-progress-tests")
+            .join(uuid::Uuid::new_v4().to_string());
+        let version_dir = root.join("versions/1.21.1");
+        tokio::fs::create_dir_all(root.join("assets/indexes"))
+            .await
+            .unwrap();
+        tokio::fs::create_dir_all(root.join("assets/objects/ab"))
+            .await
+            .unwrap();
+        tokio::fs::create_dir_all(root.join("libraries"))
+            .await
+            .unwrap();
+        tokio::fs::create_dir_all(&version_dir).await.unwrap();
+
+        tokio::fs::write(version_dir.join("1.21.1.jar"), b"fixture-jar")
+            .await
+            .unwrap();
+        let asset_hash = "ab00000000000000000000000000000000000000";
+        tokio::fs::write(root.join("assets/objects/ab").join(asset_hash), b"asset")
+            .await
+            .unwrap();
+        tokio::fs::write(
+            root.join("assets/indexes/17.json"),
+            format!(r#"{{"objects":{{"minecraft/lang/en_us.json":{{"hash":"{asset_hash}","size":5}}}}}}"#),
+        )
+        .await
+        .unwrap();
+        tokio::fs::write(
+            version_dir.join("1.21.1.json"),
+            r#"{"id":"1.21.1","mainClass":"net.minecraft.client.main.Main","minecraftArguments":"--username ${auth_player_name} --version ${version_name}","assets":"17","assetIndex":{"id":"17"},"libraries":[]}"#,
+        )
+        .await
+        .unwrap();
+
+        #[cfg(windows)]
+        let fake_java = {
+            let path = root.join("fake-java.cmd");
+            let script = "@echo off\r\nif \"%1\"==\"-XshowSettings:properties\" (\r\n  echo java.version = 21.0.1 1>&2\r\n  echo os.name = Windows 11 1>&2\r\n  echo os.arch = amd64 1>&2\r\n  exit /b 0\r\n)\r\nexit /b 0\r\n";
+            tokio::fs::write(&path, script).await.unwrap();
+            path
+        };
+        #[cfg(not(windows))]
+        let fake_java = {
+            use std::os::unix::fs::PermissionsExt;
+            let path = root.join("fake-java.sh");
+            let script = "#!/bin/sh\nif [ \"$1\" = \"-XshowSettings:properties\" ]; then\n  echo 'java.version = 21.0.1' >&2\n  echo 'os.name = Linux' >&2\n  echo 'os.arch = amd64' >&2\n  exit 0\nfi\nexit 0\n";
+            tokio::fs::write(&path, script).await.unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            path
+        };
+
+        let layout = GameLayout::new(&root).unwrap();
+        let launcher = GameLauncher::new(layout, Arc::new(FixtureAuthProvider));
+        let recorded = Arc::new(Mutex::new(Vec::<LaunchStage>::new()));
+        let recorded_cb = recorded.clone();
+        let callback: LaunchProgressCallback = Arc::new(move |stage| {
+            recorded_cb.lock().unwrap().push(stage);
+        });
+
+        let options = LaunchOptions {
+            java: fake_java,
+            verify_hashes: false,
+            ..Default::default()
+        };
+        let plan = launcher
+            .prepare_with_progress("versions/1.21.1", "Tester", options, Some(callback.clone()))
+            .await
+            .unwrap();
+        let process = plan
+            .spawn_with_preparation_and_progress(|_| Ok(()), Some(callback))
+            .await
+            .unwrap();
+        let exit = process.wait().await.unwrap();
+        assert!(exit.success);
+
+        let stages = recorded.lock().unwrap().clone();
+        assert!(stages.contains(&LaunchStage::Authenticating(AuthStage::LoadingCredential)));
+        assert!(stages.contains(&LaunchStage::Authenticating(AuthStage::FetchingProfile)));
+        assert!(stages.contains(&LaunchStage::InspectingJava));
+        assert!(stages.contains(&LaunchStage::VerifyingLibraries {
+            checked: 2,
+            total: 2,
+        }));
+        assert!(stages.contains(&LaunchStage::VerifyingAssets {
+            checked: 1,
+            total: 1,
+        }));
+        assert!(stages.contains(&LaunchStage::BuildingArguments));
+        assert!(stages.contains(&LaunchStage::PreparingEnvironment));
+        assert!(stages.contains(&LaunchStage::ExtractingNatives { total: 0 }));
+        assert!(stages.contains(&LaunchStage::SpawningProcess));
+
+        let pos = |pred: &dyn Fn(&LaunchStage) -> bool| stages.iter().position(pred).unwrap();
+        let auth_pos = pos(&|s| matches!(s, LaunchStage::Authenticating(AuthStage::FetchingProfile)));
+        let java_pos = pos(&|s| matches!(s, LaunchStage::InspectingJava));
+        let lib_pos = pos(&|s| matches!(s, LaunchStage::VerifyingLibraries { checked: 2, .. }));
+        let asset_pos = pos(&|s| matches!(s, LaunchStage::VerifyingAssets { checked: 1, .. }));
+        let args_pos = pos(&|s| matches!(s, LaunchStage::BuildingArguments));
+        let prep_pos = pos(&|s| matches!(s, LaunchStage::PreparingEnvironment));
+        let native_pos = pos(&|s| matches!(s, LaunchStage::ExtractingNatives { .. }));
+        let spawn_pos = pos(&|s| matches!(s, LaunchStage::SpawningProcess));
+        assert!(
+            auth_pos < java_pos
+                && java_pos < lib_pos
+                && lib_pos < asset_pos
+                && asset_pos < args_pos
+                && args_pos < prep_pos
+                && prep_pos < native_pos
+                && native_pos < spawn_pos
+        );
+    }
 }

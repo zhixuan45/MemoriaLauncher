@@ -256,10 +256,32 @@ impl AuthSession {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuthStage {
+    OfflineSession,
+    LoadingCredential,
+    RefreshingMicrosoftToken,
+    AuthenticatingXboxLive,
+    AuthenticatingXsts,
+    AuthenticatingMinecraft,
+    CheckingEntitlements,
+    FetchingProfile,
+}
+
+pub type AuthProgressCallback = Arc<dyn Fn(AuthStage) + Send + Sync>;
+
 #[async_trait]
 pub trait AuthProvider: Send + Sync {
     /// 实现方须验证游戏拥有权与会话资格，不能仅信任界面中的账号标签。
     async fn minecraft_session(&self, account_id: &str) -> LauncherResult<AuthSession>;
+
+    async fn minecraft_session_with_progress(
+        &self,
+        account_id: &str,
+        _on_progress: Option<AuthProgressCallback>,
+    ) -> LauncherResult<AuthSession> {
+        self.minecraft_session(account_id).await
+    }
 }
 
 pub struct MicrosoftAuthProvider<S> {
@@ -499,10 +521,12 @@ fn exchange_authorization_code(
     exchange_minecraft(config, auth.access_token, auth.refresh_token)
 }
 
-fn exchange_refresh_token(
+fn exchange_refresh_token_with_progress(
     config: &MicrosoftAuthConfig,
     refresh_token: &str,
+    on_progress: Option<&AuthProgressCallback>,
 ) -> LauncherResult<ExchangeResult> {
+    report_auth_stage(on_progress, AuthStage::RefreshingMicrosoftToken);
     let auth = mc_launcher_core::auth::microsoft_account::refresh_authorization_token(
         &config.client_id,
         None,
@@ -524,7 +548,7 @@ fn exchange_refresh_token(
     } else {
         auth.refresh_token
     };
-    exchange_minecraft(config, auth.access_token, next_refresh)
+    exchange_minecraft_with_progress(config, auth.access_token, next_refresh, on_progress)
 }
 
 fn exchange_minecraft(
@@ -532,6 +556,16 @@ fn exchange_minecraft(
     microsoft_access_token: String,
     refresh_token: String,
 ) -> LauncherResult<ExchangeResult> {
+    exchange_minecraft_with_progress(config, microsoft_access_token, refresh_token, None)
+}
+
+fn exchange_minecraft_with_progress(
+    config: &MicrosoftAuthConfig,
+    microsoft_access_token: String,
+    refresh_token: String,
+    on_progress: Option<&AuthProgressCallback>,
+) -> LauncherResult<ExchangeResult> {
+    report_auth_stage(on_progress, AuthStage::AuthenticatingXboxLive);
     let xbl =
         mc_launcher_core::auth::microsoft_account::authenticate_with_xbl(&microsoft_access_token)
             .map_err(|e| auth_error("Xbox Live", e))?;
@@ -541,8 +575,10 @@ fn exchange_minecraft(
         .first()
         .map(|x| x.uhs.clone())
         .ok_or_else(|| LauncherError::AuthUnavailable("Xbox Live 未返回用户标识".into()))?;
+    report_auth_stage(on_progress, AuthStage::AuthenticatingXsts);
     let xsts = mc_launcher_core::auth::microsoft_account::authenticate_with_xsts(&xbl.token)
         .map_err(|e| auth_error("Xbox XSTS", e))?;
+    report_auth_stage(on_progress, AuthStage::AuthenticatingMinecraft);
     let minecraft = mc_launcher_core::auth::microsoft_account::authenticate_with_minecraft(
         &userhash,
         &xsts.token,
@@ -553,6 +589,7 @@ fn exchange_minecraft(
             "Minecraft Services 未返回 access token，账户可能没有游戏权限或应用未获批准".into(),
         ));
     }
+    report_auth_stage(on_progress, AuthStage::CheckingEntitlements);
     let entitlements =
         mc_launcher_core::auth::microsoft_account::get_store_information(&minecraft.access_token)
             .map_err(|e| auth_error("Minecraft entitlement", e))?;
@@ -561,6 +598,7 @@ fn exchange_minecraft(
             "账户未返回 Minecraft 游戏权益，不能作为正版启动账户".into(),
         ));
     }
+    report_auth_stage(on_progress, AuthStage::FetchingProfile);
     let profile = mc_launcher_core::auth::microsoft_account::get_profile(&minecraft.access_token)
         .map_err(|e| auth_error("Minecraft profile", e))?;
     if profile.error.is_some() || profile.id.is_empty() || profile.name.is_empty() {
@@ -591,6 +629,12 @@ fn exchange_minecraft(
     })
 }
 
+fn report_auth_stage(on_progress: Option<&AuthProgressCallback>, stage: AuthStage) {
+    if let Some(callback) = on_progress {
+        callback(stage);
+    }
+}
+
 fn auth_error(stage: &str, error: impl std::fmt::Display) -> LauncherError {
     LauncherError::AuthUnavailable(format!("{stage} 请求失败: {error}"))
 }
@@ -616,20 +660,32 @@ where
     S: CredentialStore + 'static,
 {
     async fn minecraft_session(&self, account_id: &str) -> LauncherResult<AuthSession> {
+        self.minecraft_session_with_progress(account_id, None).await
+    }
+
+    async fn minecraft_session_with_progress(
+        &self,
+        account_id: &str,
+        on_progress: Option<AuthProgressCallback>,
+    ) -> LauncherResult<AuthSession> {
         if account_id.starts_with("offline:") {
+            report_auth_stage(on_progress.as_ref(), AuthStage::OfflineSession);
             let username = account_id.strip_prefix("offline:").unwrap_or(account_id);
             return Ok(AuthSession::offline(username));
         }
+        report_auth_stage(on_progress.as_ref(), AuthStage::LoadingCredential);
         let credential =
             self.store.load(account_id).await?.ok_or_else(|| {
                 LauncherError::AuthUnavailable("账户尚未完成 Microsoft 登录".into())
             })?;
         let config = self.config.clone();
         let refresh_token = credential.refresh_token;
-        let result =
-            tokio::task::spawn_blocking(move || exchange_refresh_token(&config, &refresh_token))
-                .await
-                .map_err(|e| LauncherError::Internal(e.to_string()))??;
+        let callback = on_progress.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            exchange_refresh_token_with_progress(&config, &refresh_token, callback.as_ref())
+        })
+        .await
+        .map_err(|e| LauncherError::Internal(e.to_string()))??;
         if result.account.id != account_id {
             return Err(LauncherError::AuthUnavailable(
                 "刷新返回的 Minecraft 档案与所选账户不一致".into(),

@@ -403,6 +403,10 @@ pub fn apply(policy: &McpPolicy, instance: &str, id: &str, hash: &str) -> Result
             &format!("{relative}/{}", file.stage),
         )?);
     }
+    crate::runtime::cleanup::sweep_launcher_dir(
+        &base,
+        &crate::runtime::cleanup::CleanupProtect::default(),
+    );
     Ok(report)
 }
 // Bound pending uploads, reclaim expired previews, and retain receipts/backups separately.
@@ -477,6 +481,10 @@ fn reserve_cache(base: &Path, incoming: usize) -> Result<()> {
             "实例待应用计划超过 16 个或 256 MiB；请应用计划或等待预览过期。中断计划请先检查备份",
         ));
     }
+    crate::runtime::cleanup::sweep_launcher_dir(
+        base,
+        &crate::runtime::cleanup::CleanupProtect::default(),
+    );
     Ok(())
 }
 fn ensure_parent(base: &Path, path: &str) -> Result<()> {

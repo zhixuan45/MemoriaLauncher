@@ -1,81 +1,30 @@
 use crate::motion::{self, Tween};
 use crate::motion_renderer::Element;
-use crate::{
-    models::{InstanceEntry, QueueEntry},
-    shell, verification,
-};
-use iced::{event, mouse, window, Event, Point, Subscription, Task, Vector};
+use crate::{models::InstanceEntry, shell, verification};
+use iced::{event, window, Event, Subscription, Task};
 use std::time::Instant;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
     Home,
     Download,
+    Tools,
     Ai,
     Settings,
 }
 
 impl Page {
     #[cfg(test)]
-    pub const ALL: [Self; 4] = [Self::Home, Self::Download, Self::Ai, Self::Settings];
+    pub const ALL: [Self; 5] = [Self::Home, Self::Download, Self::Tools, Self::Ai, Self::Settings];
     pub fn title(self) -> &'static str {
         match self {
             Self::Home => "主页",
             Self::Download => "游戏下载",
+            Self::Tools => "小工具",
             Self::Ai => "AI 对话",
             Self::Settings => "设置",
         }
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Card {
-    Launch,
-    Stats,
-    Instances,
-    Featured,
-    Changelog,
-    Queue,
-}
-impl Card {
-    pub const ALL: [Self; 6] = [
-        Self::Launch,
-        Self::Stats,
-        Self::Instances,
-        Self::Featured,
-        Self::Changelog,
-        Self::Queue,
-    ];
-    pub fn index(self) -> usize {
-        self as usize
-    }
-    pub fn protected(self) -> bool {
-        matches!(self, Self::Launch | Self::Instances)
-    }
-}
-
-#[derive(Debug, Clone, Copy)]
-pub struct CardLayout {
-    pub offset: Vector,
-    pub extra: Vector,
-    pub visible: bool,
-}
-impl Default for CardLayout {
-    fn default() -> Self {
-        Self {
-            offset: Vector::ZERO,
-            extra: Vector::ZERO,
-            visible: true,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy)]
-pub struct Drag {
-    pub card: Card,
-    pub start: Point,
-    pub original: Vector,
-    pub resizing: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -102,6 +51,7 @@ pub enum Message {
     ImportRemotePack(String, String),
     OpenPackExport,
     PackExport(crate::pack_export::Message),
+    LaunchProgress(crate::launch_progress::LaunchUpdate),
     GameStarted(String),
     GameFinished(Result<crate::local::GameExit, String>),
     AnalyzeCrash,
@@ -112,20 +62,10 @@ pub enum Message {
     Workspace(crate::workspace::Message),
     ProjectMenu(crate::project_menu::Message),
     ChatReply(uuid::Uuid, crate::ai::Message),
-    MoveInstance(String, i32),
     Launch,
     EditInstance,
     Dismiss,
     Refresh,
-    ToggleTask(String),
-    ToggleAllTasks,
-    Feature(i32),
-    FeatureDetails,
-    Changelogs,
-    ToggleLayout,
-    ResetLayout,
-    HideCard(Card),
-    BeginDrag(Card, bool),
     Event(Event),
     DragWindow,
     Minimize,
@@ -136,6 +76,7 @@ pub enum Message {
     LoginSettings,
     Settings(crate::settings::Message),
     Download(crate::download::Message),
+    Tools(crate::tools::Message),
     Ai(crate::ai::Message),
     Capture,
     Captured(window::Screenshot),
@@ -145,16 +86,10 @@ pub enum Message {
 pub struct Launcher {
     pub page: Page,
     pub instances: Vec<InstanceEntry>,
-    pub tasks: Vec<QueueEntry>,
     pub active: String,
     pub status: String,
     pub loading: bool,
-    pub feature: usize,
-    pub edit_layout: bool,
-    pub layouts: [CardLayout; 6],
-    pub cursor: Point,
     pub viewport: iced::Size,
-    pub drag: Option<Drag>,
     pub modal: Option<Modal>,
     pub outgoing_page: Option<Page>,
     pub page_motion: Tween,
@@ -167,9 +102,11 @@ pub struct Launcher {
     pub download_settings: crate::download_settings::State,
     pub environment_saving: bool,
     pub launching: bool,
+    pub launch_progress: Option<crate::launch_progress::LaunchProgress>,
     pub crash: Option<crate::local::GameExit>,
     pub settings: crate::settings::State,
     pub download: crate::download::State,
+    pub tools: crate::tools::State,
     pub ai: crate::ai::State,
     pub workspace: crate::workspace::State,
     pub project_menu: crate::project_menu::State,
@@ -191,8 +128,6 @@ pub struct Launcher {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Modal {
     Instance,
-    Changelog,
-    Feature,
     Profile,
     Crash,
     ResourceInstall,
@@ -225,16 +160,10 @@ impl Launcher {
         let state = Self {
             page: Page::Home,
             instances: vec![],
-            tasks: vec![],
             active: String::new(),
             status: environment_error.unwrap_or_else(|| "正在读取本地实例…".into()),
             loading: true,
-            feature: 0,
-            edit_layout: false,
-            layouts: [CardLayout::default(); 6],
-            cursor: Point::ORIGIN,
             viewport: verification::window_size(),
-            drag: None,
             modal: None,
             outgoing_page: None,
             page_motion,
@@ -247,9 +176,11 @@ impl Launcher {
             environment,
             environment_saving: false,
             launching: false,
+            launch_progress: None,
             crash: None,
             settings: crate::settings::State::load(),
             download,
+            tools: Default::default(),
             ai,
             workspace,
             project_menu: crate::project_menu::State::load(),
@@ -311,6 +242,7 @@ impl Launcher {
                 || self.instance_wizard.installing
                 || self.pack_export.busy)
             || self.change_plans.busy
+            || self.tools.busy
     }
 
     fn sync_resource_targets(&mut self) -> Task<Message> {
@@ -495,10 +427,15 @@ impl Launcher {
                     }
                     Err(e) => self.status = format!("读取失败：{e}"),
                 }
+                let tools_task = self.tools.sync_projects(&self.instances).map(Message::Tools);
                 if self.verification.enabled() {
                     return verification::after_load(self);
                 }
-                return Task::batch([self.sync_resource_targets(), self.settings.startup()]);
+                return Task::batch([
+                    self.sync_resource_targets(),
+                    self.settings.startup(),
+                    tools_task,
+                ]);
             }
             Message::Navigate(page) => {
                 if self.page != page {
@@ -512,13 +449,14 @@ impl Launcher {
                 }
                 self.page = page;
                 self.dismiss_modal();
-                self.drag = None;
-                self.edit_layout = false;
                 if page == Page::Download {
                     return Task::batch([
                         self.sync_resource_targets(),
                         self.download.ensure_loaded().map(Message::Download),
                     ]);
+                }
+                if page == Page::Tools {
+                    return self.tools.sync_projects(&self.instances).map(Message::Tools);
                 }
                 if page == Page::Settings && self.settings.game_settings_visible() {
                     return self
@@ -560,13 +498,6 @@ impl Launcher {
                 crate::selections::remember(self);
                 return self.update(Message::Launch);
             }
-            Message::MoveInstance(id, delta) => {
-                if let Some(index) = self.instances.iter().position(|i| i.instance.id == id) {
-                    let target =
-                        (index as i32 + delta).clamp(0, self.instances.len() as i32 - 1) as usize;
-                    self.instances.swap(index, target);
-                }
-            }
             Message::Launch => {
                 if self.instance_writing() {
                     return Task::none();
@@ -578,12 +509,16 @@ impl Launcher {
                 {
                     return Task::none();
                 }
-                let (key, mc_version) = match self.current() {
+                let (key, instance_name, mc_version) = match self.current() {
                     Some(i) if !i.installed => {
                         self.status = "客户端 JAR 缺失，请先安装完整游戏。".into();
                         return Task::none();
                     }
-                    Some(i) => (i.instance.id.clone(), i.instance.mc_version.clone()),
+                    Some(i) => (
+                        i.instance.id.clone(),
+                        i.instance.name.clone(),
+                        i.instance.mc_version.clone(),
+                    ),
                     None => {
                         self.status =
                             "暂无可启动的实例，请在设置 → 游戏设置中检查实例集文件夹。".into();
@@ -618,7 +553,13 @@ impl Launcher {
                     }
                 };
                 self.launching = true;
-                self.status = "正在匹配 Java、补全日志配置并验证游戏依赖…".into();
+                let progress = crate::launch_progress::LaunchProgress::started(
+                    key.clone(),
+                    instance_name,
+                    account.is_offline(),
+                );
+                self.status = progress.status_line();
+                self.launch_progress = Some(progress);
                 return crate::local::launch(
                     self.environment.clone(),
                     self.download_settings.saved.clone(),
@@ -628,7 +569,18 @@ impl Launcher {
                     provider,
                 );
             }
+            Message::LaunchProgress(update) => {
+                if self.launching {
+                    if let Some(progress) = &mut self.launch_progress {
+                        progress.apply_update(update);
+                        self.status = progress.status_line();
+                    }
+                }
+            }
             Message::GameStarted(status) => {
+                if let Some(progress) = &mut self.launch_progress {
+                    progress.mark_running();
+                }
                 self.status = status;
                 if self.settings.saved.minimize_on_launch {
                     return window::latest().and_then(|id| window::minimize(id, true));
@@ -636,6 +588,7 @@ impl Launcher {
             }
             Message::GameFinished(result) => {
                 self.launching = false;
+                self.launch_progress = None;
                 match result {
                     Ok(finished) => {
                         self.status = finished.description();
@@ -773,66 +726,7 @@ impl Launcher {
                     return self.load();
                 }
             }
-            Message::ToggleTask(id) => {
-                let _ = id;
-                self.status = "下载服务尚未接入，无法暂停或恢复任务。".into();
-            }
-            Message::ToggleAllTasks => {
-                self.status = "下载服务尚未接入，暂无可操作的下载任务。".into();
-            }
-            Message::Feature(delta) => {
-                self.feature = (self.feature as i32 + delta).rem_euclid(4) as usize
-            }
-            Message::FeatureDetails => self.open_modal(Modal::Feature),
-            Message::Changelogs => self.open_modal(Modal::Changelog),
-            Message::ToggleLayout => {
-                self.edit_layout = !self.edit_layout;
-                self.drag = None;
-            }
-            Message::ResetLayout => {
-                self.layouts = [CardLayout::default(); 6];
-                self.drag = None;
-            }
-            Message::HideCard(card) if !card.protected() => {
-                self.layouts[card.index()].visible = false
-            }
-            Message::HideCard(_) => {}
-            Message::BeginDrag(card, resizing) => {
-                if self.edit_layout {
-                    let layout = self.layouts[card.index()];
-                    self.drag = Some(Drag {
-                        card,
-                        resizing,
-                        start: self.cursor,
-                        original: if resizing {
-                            layout.extra
-                        } else {
-                            layout.offset
-                        },
-                    });
-                }
-            }
-            Message::Event(Event::Mouse(mouse::Event::CursorMoved { position })) => {
-                self.cursor = position;
-                if let Some(drag) = self.drag {
-                    let delta = position - drag.start;
-                    let snapped = Vector::new(
-                        snap(drag.original.x + delta.x),
-                        snap(drag.original.y + delta.y),
-                    );
-                    let layout = &mut self.layouts[drag.card.index()];
-                    if drag.resizing {
-                        layout.extra = snapped;
-                    } else {
-                        layout.offset = snapped;
-                    }
-                }
-            }
-            Message::Event(Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))) => {
-                self.drag = None
-            }
             Message::Event(Event::Window(window::Event::Unfocused)) => {
-                self.drag = None;
                 self.project_menu.menu = None;
                 self.mod_drop.hovered = false;
             }
@@ -848,8 +742,6 @@ impl Launcher {
                     return Task::none();
                 }
                 self.dismiss_modal();
-                self.drag = None;
-                self.edit_layout = false;
             }
             Message::Event(_) => {}
             Message::DragWindow => return window::latest().and_then(window::drag),
@@ -1049,6 +941,11 @@ impl Launcher {
                 self.animation_time = Instant::now().max(self.animation_time);
                 return crate::workspace::update_ai(self, self.workspace.current.id, message);
             }
+            Message::Tools(message) => {
+                let task = self.tools.update(message).map(Message::Tools);
+                self.status = self.tools.notice.clone();
+                return task;
+            }
             Message::Capture => {
                 return window::latest()
                     .and_then(window::screenshot)
@@ -1074,9 +971,6 @@ impl Launcher {
                 iced::time::every(std::time::Duration::from_secs(3))
                     .map(|_| Message::GameSettings(crate::game_settings::Message::RefreshMemory)),
             );
-        }
-        if self.edit_layout && self.page == Page::Home && self.modal.is_none() {
-            subscriptions.push(event::listen_with(layout_event));
         }
         if self.animating() {
             subscriptions.push(
@@ -1121,18 +1015,6 @@ impl Launcher {
     }
 }
 
-// Ordinary pointer motion is handled by widgets, without rebuilding application state.
-// Keep release events even when captured so a drag cannot remain stuck over a button.
-fn layout_event(event: Event, _: event::Status, _: window::Id) -> Option<Message> {
-    matches!(
-        event,
-        Event::Mouse(
-            mouse::Event::CursorMoved { .. } | mouse::Event::ButtonReleased(mouse::Button::Left)
-        )
-    )
-    .then_some(Message::Event(event))
-}
-
 fn window_event(event: Event, _: event::Status, _: window::Id) -> Option<Message> {
     matches!(
         event,
@@ -1149,24 +1031,18 @@ fn window_event(event: Event, _: event::Status, _: window::Id) -> Option<Message
     .then_some(Message::Event(event))
 }
 
-pub fn snap(value: f32) -> f32 {
-    (value / 16.).round() * 16.
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use iced::{mouse, Point};
 
     #[test]
-    fn subscriptions_ignore_normal_pointer_traffic_but_keep_drag_release() {
+    fn subscriptions_ignore_normal_pointer_traffic_but_keep_file_drops() {
         let id = window::Id::unique();
         let motion = Event::Mouse(mouse::Event::CursorMoved {
             position: Point::new(80., 160.),
         });
-        assert!(window_event(motion.clone(), event::Status::Ignored, id).is_none());
-        assert!(layout_event(motion, event::Status::Captured, id).is_some());
-        let release = Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
-        assert!(layout_event(release, event::Status::Captured, id).is_some());
+        assert!(window_event(motion, event::Status::Ignored, id).is_none());
         let redraw = Event::Window(window::Event::RedrawRequested(std::time::Instant::now()));
         assert!(window_event(redraw, event::Status::Ignored, id).is_none());
         for native in [
@@ -1176,24 +1052,5 @@ mod tests {
         ] {
             assert!(window_event(Event::Window(native), event::Status::Captured, id).is_some());
         }
-    }
-
-    #[test]
-    fn grid_and_protected_cards() {
-        assert_eq!(snap(23.), 16.);
-        assert_eq!(snap(25.), 32.);
-        assert_eq!(snap(-25.), -32.);
-        let (mut app, _) = Launcher::new();
-        let _ = app.update(Message::HideCard(Card::Launch));
-        let _ = app.update(Message::HideCard(Card::Instances));
-        assert!(app.layouts[Card::Launch.index()].visible);
-        assert!(app.layouts[Card::Instances.index()].visible);
-        let _ = app.update(Message::HideCard(Card::Stats));
-        assert!(!app.layouts[Card::Stats.index()].visible);
-        let _ = app.update(Message::ResetLayout);
-        assert!(app
-            .layouts
-            .iter()
-            .all(|l| l.visible && l.offset == Vector::ZERO));
     }
 }

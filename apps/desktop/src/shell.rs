@@ -1,6 +1,5 @@
 use crate::app::{Launcher, Message, Modal, Page};
 use crate::assets::{icon, picture, Icon, ART};
-use crate::models::{CHANGELOG, FEATURE_DESCRIPTIONS, FEATURE_TITLES};
 use crate::motion_renderer::Element;
 use crate::theme::{self, bold, label, GREEN, MUTED, WHITE};
 use iced::widget::{
@@ -125,9 +124,10 @@ pub fn view(app: &Launcher) -> Element<'_, Message> {
 
 fn page_view(app: &Launcher, page: Page, cards: f32) -> Element<'_, Message> {
     match page {
-        Page::Home => crate::home::view(app, cards),
+        Page::Home => crate::dashboard::view(app, cards),
         Page::Settings => crate::settings::view(app, cards),
         Page::Download => crate::download::view(&app.download, cards).map(Message::Download),
+        Page::Tools => crate::tools::view(&app.tools, app.viewport.width, cards).map(Message::Tools),
         Page::Ai => crate::chat_view::view(
             &app.ai,
             &app.workspace.current,
@@ -199,10 +199,10 @@ fn workspace_toolbar(app: &Launcher) -> Element<'_, Message> {
     };
     let mut controls = row![
         icon(
-            if app.page == Page::Ai {
-                Icon::Cube
-            } else {
-                Icon::Home
+            match app.page {
+                Page::Ai => Icon::Cube,
+                Page::Tools => Icon::Wrench,
+                _ => Icon::Home,
             },
             MUTED,
             16.
@@ -230,10 +230,10 @@ fn workspace_toolbar(app: &Launcher) -> Element<'_, Message> {
         },
         label("/", 12.).color(MUTED),
         label(
-            if app.page == Page::Ai {
-                &app.workspace.current.title
-            } else {
-                "工作空间"
+            match app.page {
+                Page::Ai => &app.workspace.current.title,
+                Page::Tools => "区块合并与删除",
+                _ => "工作空间",
             },
             11.
         )
@@ -242,28 +242,6 @@ fn workspace_toolbar(app: &Launcher) -> Element<'_, Message> {
     ]
     .spacing(10)
     .align_y(Alignment::Center);
-    if app.page == Page::Home {
-        controls = controls.push(
-            button(label(
-                if app.edit_layout {
-                    "完成布局"
-                } else {
-                    "编辑布局"
-                },
-                11.,
-            ))
-            .padding(8)
-            .style(theme::quiet)
-            .on_press(Message::ToggleLayout),
-        );
-        if app.edit_layout || app.layouts.iter().any(|l| !l.visible) {
-            controls = controls.push(
-                button(label("恢复布局", 11.))
-                    .on_press(Message::ResetLayout)
-                    .style(theme::quiet),
-            );
-        }
-    }
     if app.page == Page::Ai {
         controls = controls
             .push(
@@ -306,21 +284,7 @@ fn workspace_toolbar(app: &Launcher) -> Element<'_, Message> {
                 .style(theme::quiet)
                 .on_press_maybe((!app.instance_writing()).then_some(Message::EditInstance)),
         );
-        controls = controls.push(
-            button(
-                row![icon(Icon::Play, GREEN, 13.), label("启动实例", 11.)]
-                    .spacing(7)
-                    .align_y(Alignment::Center),
-            )
-            .padding(8)
-            .style(theme::quiet)
-            .on_press_maybe(crate::sidebar::can_launch(app, instance).then_some(
-                Message::LaunchInstance(
-                    app.environment.game_root.clone(),
-                    instance.instance.id.clone(),
-                ),
-            )),
-        );
+        controls = controls.push(crate::launch_progress::toolbar_button(app, instance));
     }
     container(controls)
         .padding([0, 24])
@@ -342,8 +306,6 @@ fn modal_view(app: &Launcher, modal: Modal) -> Element<'_, Message> {
         bold(
             match modal {
                 Modal::Instance => "实例管理",
-                Modal::Changelog => "更新日志",
-                Modal::Feature => "精选内容",
                 Modal::Profile => "账户管理",
                 Modal::Crash => "实例异常退出",
                 Modal::ResourceInstall => "安装第三方资源",
@@ -485,27 +447,6 @@ fn modal_view(app: &Launcher, modal: Modal) -> Element<'_, Message> {
                         .chain(std::iter::once(&app.environment.game_root))
                         .any(|root| crate::local::same_root(root, &app.resource_install.root)),
             ));
-        }
-        Modal::Changelog => {
-            content = content.push(label("当前开发版本已实现的功能。", 12.).color(MUTED));
-            for (version, date, lines) in CHANGELOG {
-                content = content.push(bold(format!("{version}    {date}"), 16.));
-                for line in lines {
-                    content = content.push(label(format!("· {line}"), 13.).color(MUTED));
-                }
-            }
-        }
-        Modal::Feature => {
-            content = content
-                .push(
-                    iced::widget::image(ART.banners[app.feature].clone())
-                        .width(Fill)
-                        .height(170)
-                        .content_fit(ContentFit::Cover),
-                )
-                .push(bold(FEATURE_TITLES[app.feature], 21.))
-                .push(label(FEATURE_DESCRIPTIONS[app.feature], 14.))
-                .push(label("可从侧栏进入对应功能。", 12.).color(MUTED));
         }
         Modal::Profile => {
             if let Some(feedback) = &app.accounts.copied_feedback {

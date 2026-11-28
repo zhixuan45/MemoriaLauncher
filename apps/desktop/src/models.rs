@@ -1,4 +1,4 @@
-use mc_core::{Instance, LoaderType, LocalClient, Task, TaskStatus};
+use mc_core::{Instance, LoaderType, LocalClient};
 
 #[derive(Debug, Clone)]
 pub struct InstanceEntry {
@@ -78,56 +78,3 @@ impl From<LocalClient> for InstanceEntry {
         entry
     }
 }
-
-#[derive(Debug, Clone)]
-pub struct QueueEntry {
-    pub task: Task,
-    pub title: String,
-    pub detail: String,
-    pub speed: String,
-    pub sodium: bool,
-    pub paused: bool,
-}
-
-impl From<Task> for QueueEntry {
-    fn from(task: Task) -> Self {
-        let parts: Vec<_> = task.progress.step_description.split('|').collect();
-        let title = parts.first().unwrap_or(&"后台任务").to_string();
-        let detail = parts.get(1).unwrap_or(&"等待中").to_string();
-        let speed = parts.get(2).unwrap_or(&"").to_string();
-        let sodium = parts.get(3) == Some(&"sodium");
-        let paused = task.status == TaskStatus::Cancelled;
-        Self {
-            task,
-            title,
-            detail,
-            speed,
-            sodium,
-            paused,
-        }
-    }
-}
-
-pub const CHANGELOG: [(&str, &str, &[&str]); 1] = [(
-    "v0.1.0",
-    "开发中",
-    &[
-        "扫描本地 Minecraft 实例与 Mod 数量",
-        "Microsoft 账户登录、切换与凭据存储",
-        "浏览版本清单并下载原版客户端与依赖",
-        "保存下载源与并行下载数量",
-    ],
-)];
-
-pub const FEATURE_TITLES: [&str; 4] = [
-    "你的本地 Minecraft 游戏库",
-    "使用 Microsoft 账户登录",
-    "浏览官方游戏版本",
-    "规划你的 AI 需求",
-];
-pub const FEATURE_DESCRIPTIONS: [&str; 4] = [
-    "在游戏设置中选择实例集文件夹，\n扫描已安装的版本和加载器。",
-    "点击侧栏底部管理账户，\n游戏启动时验证正版会话。",
-    "在游戏下载页选择原版版本，\n按下载配置安装到当前实例集。",
-    "在 AI 对话中咨询配置或排查问题，\n前往设置连接自己的模型服务。",
-];

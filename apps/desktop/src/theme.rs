@@ -1,5 +1,3 @@
-use crate::app::Message;
-use crate::motion_renderer::Element;
 use iced::widget::{button, container, text};
 use iced::{border, Background, Border, Color, Font, Theme};
 
@@ -168,33 +166,6 @@ pub fn composer(theme: &Theme) -> container::Style {
     }
 }
 
-pub fn pill(value: impl Into<String>, active: bool) -> Element<'static, Message> {
-    container(
-        label(value.into(), 11.).style(move |theme: &Theme| text::Style {
-            color: Some(if active {
-                theme.palette().primary
-            } else {
-                MUTED
-            }),
-        }),
-    )
-    .padding([4, 9])
-    .style(move |theme: &Theme| container::Style {
-        background: Some(if active {
-            Color {
-                a: 0.14,
-                ..theme.palette().primary
-            }
-            .into()
-        } else {
-            Color::from_rgb(0.12, 0.15, 0.13).into()
-        }),
-        border: border::rounded(16),
-        ..Default::default()
-    })
-    .into()
-}
-
 /// Reserve a narrow gutter so scrollbars never cover buttons or text.
 pub fn scroll_direction() -> iced::widget::scrollable::Direction {
     iced::widget::scrollable::Direction::Vertical(
@@ -203,6 +174,28 @@ pub fn scroll_direction() -> iced::widget::scrollable::Direction {
             .scroller_width(4)
             .spacing(8),
     )
+}
+
+pub fn launch_progress_bar(theme: &Theme) -> iced::widget::progress_bar::Style {
+    iced::widget::progress_bar::Style {
+        background: shade(theme, 0.10).into(),
+        bar: theme.palette().primary.into(),
+        border: border::rounded(4),
+    }
+}
+
+pub fn launch_progress_button(theme: &Theme, _: button::Status) -> button::Style {
+    let accent = theme.palette().primary;
+    button::Style {
+        background: Some(shade(theme, 0.04).into()),
+        border: Border {
+            color: Color { a: 0.45, ..accent },
+            width: 1.,
+            radius: 8.into(),
+        },
+        text_color: WHITE,
+        ..Default::default()
+    }
 }
 
 pub fn launcher() -> Theme {

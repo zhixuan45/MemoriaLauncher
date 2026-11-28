@@ -1,7 +1,7 @@
 //! Opt-in rendered screenshots and interaction checks using the real iced event loop.
 //! cargo run -p desktop -- --screenshot docs/screenshots/home.png
 //! cargo run -p desktop -- --ui-smoke docs/screenshots
-use crate::app::{Card, Launcher, Message, Page};
+use crate::app::{Launcher, Message, Page};
 use iced::{window, Size, Task};
 use std::{path::PathBuf, time::Duration};
 
@@ -72,7 +72,6 @@ pub fn after_load(app: &mut Launcher) -> Task<Message> {
     }
     if app.verification.smoke {
         assert!(!app.loading);
-        assert!(app.tasks.is_empty());
         assert!(app.instances.is_empty() || app.current().is_some());
     }
     delayed(Message::Capture)
@@ -135,40 +134,9 @@ pub fn next(app: &mut Launcher) -> Task<Message> {
             if let Some(instance) = app.instances.last() {
                 let _ = app.update(Message::SelectInstance(instance.instance.id.clone()));
             }
-            let _ = app.update(Message::ToggleAllTasks);
-            let _ = app.update(Message::Feature(1));
-            assert!(app.tasks.is_empty());
-            assert_eq!(app.feature, 1);
         }
         2 => {
-            let _ = app.update(Message::ToggleLayout);
-            let _ = app.update(Message::HideCard(Card::Stats));
-            app.cursor = iced::Point::new(450., 250.);
-            let _ = app.update(Message::BeginDrag(Card::Instances, false));
-            let _ = app.update(Message::Event(iced::Event::Mouse(
-                iced::mouse::Event::CursorMoved {
-                    position: iced::Point::new(475., 250.),
-                },
-            )));
-            assert_eq!(app.layouts[Card::Instances.index()].offset.x, 32.);
-            let _ = app.update(Message::Event(iced::Event::Mouse(
-                iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left),
-            )));
-            assert!(!app.layouts[Card::Stats.index()].visible);
-            assert!(app.drag.is_none());
-            let _ = app.update(Message::BeginDrag(Card::Queue, true));
-            let _ = app.update(Message::Event(iced::Event::Mouse(
-                iced::mouse::Event::CursorMoved {
-                    position: iced::Point::new(475., 225.),
-                },
-            )));
-            assert_eq!(app.layouts[Card::Queue.index()].extra.y, -32.);
-            let _ = app.update(Message::Event(iced::Event::Mouse(
-                iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left),
-            )));
-            if let Some(instance) = app.instances.last() {
-                let _ = app.update(Message::MoveInstance(instance.instance.id.clone(), -1));
-            }
+            // Keep smoke step numbering aligned for the remaining pages.
         }
         3 => {
             // Preserve the asynchronous catalogue load, as a real sidebar click does.
@@ -185,22 +153,13 @@ pub fn next(app: &mut Launcher) -> Task<Message> {
         }
         6 => {
             let _ = app.update(Message::Navigate(Page::Home));
-            let _ = app.update(Message::ResetLayout);
             return Task::batch([app.update(Message::EditInstance),delayed(Message::Capture)]);
         }
         7 => {
             let _ = app.update(Message::Dismiss);
-            let _ = app.update(Message::ResetLayout);
-            let _ = app.update(Message::ToggleAllTasks);
             if let Some(instance) = app.instances.first() {
                 let _ = app.update(Message::SelectInstance(instance.instance.id.clone()));
             }
-            let _ = app.update(Message::Feature(-1));
-            assert!(app
-                .layouts
-                .iter()
-                .all(|l| l.visible && l.offset == iced::Vector::ZERO));
-            assert!(app.tasks.iter().all(|t| !t.paused));
         }
         8 => {
             let _=app.update(Message::Navigate(Page::Settings));
